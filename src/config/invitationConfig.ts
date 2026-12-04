@@ -57,6 +57,8 @@ export interface InvitationConfig {
   planets: PlanetConfig[];
 }
 
+const envVars = import.meta.env as Record<string, string | undefined>;
+
 export const invitationConfig: InvitationConfig = {
   projectTitle: 'Un pequeño viaje entre estrellas',
   protagonistName: 'CHRISTOPHER GABRIEL',
@@ -68,13 +70,24 @@ export const invitationConfig: InvitationConfig = {
   eventDetails: {
     date: 'Sábado, 28 de Noviembre de 2026',
     baptismTime: '11:30 AM',
-    baptismPlace: 'Parroquia Nuestra Señora de las Estrellas',
-    baptismAddress: 'Av. de la Luz 142, Col. Jardines del Cielo',
-    baptismMapsUrl: 'https://maps.google.com/?q=Parroquia',
+    baptismPlace:
+      envVars.VITE_BAPTISM_PLACE?.trim() ||
+      'Parroquia Nuestra Señora de las Estrellas',
+    baptismAddress:
+      envVars.VITE_BAPTISM_ADDRESS?.trim() ||
+      'Av. de la Luz 142, Col. Jardines del Cielo',
+    baptismMapsUrl:
+      envVars.VITE_BAPTISM_MAPS_URL?.trim() ||
+      'https://maps.google.com/?q=Parroquia',
     receptionTime: '2:30 PM',
-    receptionPlace: 'Jardín El Pequeño Principito',
-    receptionAddress: 'Camino Real a las Estrellas 88, Salón Astral',
-    receptionMapsUrl: 'https://maps.google.com/?q=Jardin+Eventos',
+    receptionPlace:
+      envVars.VITE_EVENT_PLACE?.trim() || 'Jardín El Pequeño Principito',
+    receptionAddress:
+      envVars.VITE_EVENT_ADDRESS?.trim() ||
+      'Camino Real a las Estrellas 88, Salón Astral',
+    receptionMapsUrl:
+      envVars.VITE_EVENT_MAPS_URL?.trim() ||
+      'https://maps.google.com/?q=Jardin+Eventos',
     rsvpPhone: '5215512345678',
     rsvpMessage:
       '¡Hola! Con mucha alegría confirmo mi asistencia a la celebración de Christopher Gabriel 🌟',

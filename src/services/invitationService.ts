@@ -10,6 +10,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { getDb } from '../config/firebaseConfig';
+import { invitationConfig } from '../config/invitationConfig';
 
 export type AttendanceStatus = 'pending' | 'attending' | 'declined';
 
@@ -20,10 +21,23 @@ export type AttendanceStatus = 'pending' | 'attending' | 'declined';
  */
 export type EventScope = 'full' | 'party_only';
 
+/**
+ * Tipo de público de la invitación:
+ * - 'kids_with_adult': Incluye niño(s) y un adulto acompañante
+ * - 'adults_only': Exclusivamente para adultos
+ */
+export type InvitationAudience = 'kids_with_adult' | 'adults_only';
+
+export type MemberRole = 'child' | 'adult';
+
+export const CURRENT_GUEST_DB_RESET_VERSION = '2026-12-04-v1';
+
 export interface InvitationMember {
   id: string;
   name: string;
   status: AttendanceStatus;
+  /** Rol de la persona en invitaciones mixtas ('child' o 'adult') */
+  role?: MemberRole;
   /** Teléfono o WhatsApp específico de esta persona */
   phone?: string;
 }
@@ -67,6 +81,8 @@ export interface InvitationRecord {
   tableId?: string | null;
   /** Tipo de evento: 'full' (Bautizo 11:30 AM + Cumpleaños 2:30 PM) o 'party_only' (Solo Cumpleaños 2:30 PM) */
   eventScope?: EventScope;
+  /** Categoría de público: 'kids_with_adult' (Niño(s) + Adulto) o 'adults_only' (Solo Adultos) */
+  audienceType?: InvitationAudience;
   /** Última alerta generada al confirmar (respaldo en tiempo real que no depende de reglas de la colección alerts) */
   lastAlert?: RsvpAlertRecord;
   respondedAt: string | null;
@@ -102,6 +118,22 @@ export interface GlobalInvitationSettings {
   dashboardPin: string;
   /** Fecha límite (ISO string YYYY-MM-DDTHH:mm) hasta la que los invitados pueden modificar su confirmación */
   rsvpDeadline: string;
+  /** Lugar principal del evento (Cumpleaños / Recepción) */
+  eventPlace?: string;
+  /** Dirección modificable del evento */
+  eventAddress?: string;
+  /** URL de Google Maps del evento */
+  eventMapsUrl?: string;
+  /** Si es true, el almuerzo de bautizo usa el mismo lugar y dirección */
+  sameLocationForBaptism?: boolean;
+  /** Lugar de ceremonia/almuerzo de bautizo */
+  baptismPlace?: string;
+  /** Dirección de ceremonia/almuerzo de bautizo */
+  baptismAddress?: string;
+  /** URL de Google Maps del bautizo */
+  baptismMapsUrl?: string;
+  /** Versión de limpieza de base de datos de invitados ejecutada */
+  guestDbResetVersion?: string;
   /** Teléfono de WhatsApp de Papá para alertas */
   adminPhoneDad?: string;
   /** Teléfono de WhatsApp de Mamá para alertas */
@@ -117,15 +149,163 @@ const LS_INVITATIONS_KEY = 'cg_inv_records_v1';
 const LS_TABLES_KEY = 'cg_inv_tables_v1';
 const LS_ALERTS_KEY = 'cg_inv_alerts_v1';
 const LS_DEVICE_ID_KEY = 'cg_admin_device_id_v1';
+const LS_GUEST_DB_RESET_VERSION_KEY = 'cg_guest_db_reset_version';
 
 const DEFAULT_SETTINGS: GlobalInvitationSettings = {
   dashboardPin: '2026',
   rsvpDeadline: '2026-11-25T23:59',
+  eventPlace: invitationConfig.eventDetails.receptionPlace,
+  eventAddress: invitationConfig.eventDetails.receptionAddress,
+  eventMapsUrl: invitationConfig.eventDetails.receptionMapsUrl,
+  sameLocationForBaptism: false,
+  baptismPlace: invitationConfig.eventDetails.baptismPlace,
+  baptismAddress: invitationConfig.eventDetails.baptismAddress,
+  baptismMapsUrl: invitationConfig.eventDetails.baptismMapsUrl,
+  guestDbResetVersion: CURRENT_GUEST_DB_RESET_VERSION,
   adminPhoneDad: '',
   adminPhoneMom: '',
   adminDevices: [],
   updatedAt: new Date().toISOString(),
 };
+
+/**
+ * Recursively strips properties with `undefined` values so Firestore setDoc never rejects them.
+ */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        cleaned[k] = stripUndefined(v);
+      }
+    }
+    return cleaned as T;
+  }
+  return value;
+}
+
+/**
+ * Resolves live event locations from Firestore settings with fallback to invitationConfig.
+ */
+export function resolveEventLocations(
+  settings?: Partial<GlobalInvitationSettings>
+): {
+  receptionPlace: string;
+  receptionAddress: string;
+  receptionMapsUrl: string;
+  baptismPlace: string;
+  baptismAddress: string;
+  baptismMapsUrl: string;
+} {
+  const receptionPlace =
+    settings?.eventPlace?.trim() || invitationConfig.eventDetails.receptionPlace;
+  const receptionAddress =
+    settings?.eventAddress?.trim() ||
+    invitationConfig.eventDetails.receptionAddress;
+  const receptionMapsUrl =
+    settings?.eventMapsUrl?.trim() ||
+    (settings?.eventAddress?.trim()
+      ? `https://maps.google.com/?q=${encodeURIComponent(settings.eventAddress.trim())}`
+      : invitationConfig.eventDetails.receptionMapsUrl);
+
+  if (settings?.sameLocationForBaptism) {
+    return {
+      receptionPlace,
+      receptionAddress,
+      receptionMapsUrl,
+      baptismPlace: receptionPlace,
+      baptismAddress: receptionAddress,
+      baptismMapsUrl: receptionMapsUrl,
+    };
+  }
+
+  const baptismPlace =
+    settings?.baptismPlace?.trim() || invitationConfig.eventDetails.baptismPlace;
+  const baptismAddress =
+    settings?.baptismAddress?.trim() ||
+    invitationConfig.eventDetails.baptismAddress;
+  const baptismMapsUrl =
+    settings?.baptismMapsUrl?.trim() ||
+    (settings?.baptismAddress?.trim()
+      ? `https://maps.google.com/?q=${encodeURIComponent(settings.baptismAddress.trim())}`
+      : invitationConfig.eventDetails.baptismMapsUrl);
+
+  return {
+    receptionPlace,
+    receptionAddress,
+    receptionMapsUrl,
+    baptismPlace,
+    baptismAddress,
+    baptismMapsUrl,
+  };
+}
+
+/**
+ * Formats a list of names in natural Spanish ("A", "A y B", "A, B y C").
+ */
+export function formatSpanishNameList(names: string[]): string {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} y ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')} y ${clean[clean.length - 1]}`;
+}
+
+/**
+ * Extracts child names from an invitation, falling back cleanly if no explicit child role is set.
+ */
+export function getChildNamesFromInvitation(
+  inv: Pick<InvitationRecord, 'audienceType' | 'members' | 'displayTitle'>
+): string[] {
+  const explicitChildren = inv.members
+    .filter((m) => m.role === 'child')
+    .map((m) => m.name.trim())
+    .filter(Boolean);
+  if (explicitChildren.length > 0) return explicitChildren;
+
+  if (inv.audienceType === 'kids_with_adult') {
+    const allMemberNames = inv.members
+      .map((m) => m.name.trim())
+      .filter(Boolean);
+    if (allMemberNames.length > 0) return allMemberNames;
+    if (inv.displayTitle.trim()) return [inv.displayTitle.trim()];
+  }
+  return [];
+}
+
+/**
+ * Determines whether an invitation targets children (+ accompanying adult).
+ */
+export function isKidsInvitation(
+  inv: Pick<InvitationRecord, 'audienceType' | 'members'>
+): boolean {
+  return (
+    inv.audienceType === 'kids_with_adult' ||
+    inv.members.some((m) => m.role === 'child')
+  );
+}
+
+/**
+ * Generates the exact personalized base greeting message from Christopher Gabriel
+ * depending on whether the invitation includes children or is adults-only.
+ */
+export function buildInvitationGreetingMessage(
+  inv: Pick<InvitationRecord, 'audienceType' | 'members' | 'displayTitle'>
+): string {
+  if (isKidsInvitation(inv)) {
+    const childNames = getChildNamesFromInvitation(inv);
+    const targetName =
+      childNames.length > 0
+        ? formatSpanishNameList(childNames)
+        : '[nombre de niño o niños]';
+    return `¡Hola, ${targetName}! Soy Christopher Gabriel. 🎉 Mami y papi están preparando mi fiesta de cumpleaños y me encantaría que vinieras. Pídele a tu mami o a tu papi que nos confirmen si pueden venir (tenemos un lugarcito reservado para ti y un acompañante). ¡Será una alegría conocernos! Saluditos.`;
+  }
+
+  return '¡Hola! soy Christopher Gabriel: 🎈 mami y papi están preparando mi cumpleaños y me encantaría que vinieras. Por favor, avísanos si nos puedes acompañar ese día (tenemos reservado tu lugarcito). ¡Qué emoción poder conocernos por fin! Un abrazo.';
+}
 
 /**
  * Generates a unique URL-safe token for an invitation
@@ -142,163 +322,20 @@ export function generateInvitationToken(prefix = 'inv'): string {
   return `${cleanPrefix || 'inv'}-${rand}`;
 }
 
-/**
- * Default seed data demonstrating the exact "Familia Picapiedra" (5 people across 4 invitations)
- * + an individual invitation with +2 companions and event reception tables.
- */
-function getInitialDemoSeed(): {
-  settings: GlobalInvitationSettings;
-  families: FamilyGroup[];
-  invitations: InvitationRecord[];
-  tables: EventTable[];
-} {
-  const now = new Date().toISOString();
-  const familyId = 'fam-picapiedra';
-
-  const families: FamilyGroup[] = [
-    {
-      id: familyId,
-      name: 'Familia Picapiedra',
-      createdAt: now,
-    },
-  ];
-
-  const tables: EventTable[] = [
-    {
-      id: 'tbl-1',
-      name: 'Mesa 1 - Familiares',
-      capacity: 8,
-      notes: 'Cerca de la mesa de honor',
-      createdAt: now,
-    },
-    {
-      id: 'tbl-2',
-      name: 'Mesa 2 - Amigos',
-      capacity: 10,
-      notes: 'Área jardín central',
-      createdAt: now,
-    },
-    {
-      id: 'tbl-3',
-      name: 'Mesa 3 - Padrinos',
-      capacity: 6,
-      notes: 'Mesa de honor',
-      createdAt: now,
-    },
-  ];
-
-  const invitations: InvitationRecord[] = [
-    {
-      id: 'inv-picapiedra-papas',
-      token: 'esposos-picapiedra',
-      displayTitle: 'Esposos Picapiedra',
-      familyGroupId: familyId,
-      members: [
-        { id: 'm-juan', name: 'Juan Picapiedra', status: 'declined', phone: '+502 5555 1234' },
-        { id: 'm-maria', name: 'María Picapiedra', status: 'attending', phone: '+502 5555 1235' },
-      ],
-      maxPlusOnes: 0,
-      selectedPlusOnesCount: 0,
-      plusOneNames: [],
-      notes: '¡Muchas felicidades por el bautizo y primer añito de Christopher Gabriel!',
-      phone: '+502 5555 1234',
-      tableId: 'tbl-1',
-      eventScope: 'full',
-      respondedAt: now,
-      createdAt: now,
-    },
-    {
-      id: 'inv-picapiedra-hijo1',
-      token: 'pedro-picapiedra',
-      displayTitle: 'Pedro Picapiedra (Hijo)',
-      familyGroupId: familyId,
-      members: [
-        { id: 'm-pedro', name: 'Pedro Picapiedra', status: 'attending', phone: '+502 5555 5678' },
-      ],
-      maxPlusOnes: 1,
-      selectedPlusOnesCount: 1,
-      plusOneNames: ['Vilma de Picapiedra'],
-      companionPhones: ['+502 5555 5679'],
-      notes: '',
-      phone: '+502 5555 5678',
-      tableId: 'tbl-1',
-      eventScope: 'full',
-      respondedAt: now,
-      createdAt: now,
-    },
-    {
-      id: 'inv-picapiedra-hija2',
-      token: 'pebbles-picapiedra',
-      displayTitle: 'Pebbles Picapiedra (Hija)',
-      familyGroupId: familyId,
-      members: [
-        { id: 'm-pebbles', name: 'Pebbles Picapiedra', status: 'pending', phone: '+502 5555 9012' },
-      ],
-      maxPlusOnes: 0,
-      selectedPlusOnesCount: 0,
-      plusOneNames: [],
-      notes: '',
-      phone: '+502 5555 9012',
-      tableId: 'tbl-1',
-      eventScope: 'full',
-      respondedAt: null,
-      createdAt: now,
-    },
-    {
-      id: 'inv-picapiedra-hijo3',
-      token: 'dino-picapiedra',
-      displayTitle: 'Mateo Picapiedra (Hijo)',
-      familyGroupId: familyId,
-      members: [
-        { id: 'm-mateo', name: 'Mateo Picapiedra', status: 'pending', phone: '+502 5555 3456' },
-      ],
-      maxPlusOnes: 2,
-      selectedPlusOnesCount: 0,
-      plusOneNames: [],
-      notes: '',
-      phone: '+502 5555 3456',
-      tableId: null,
-      eventScope: 'full',
-      respondedAt: null,
-      createdAt: now,
-    },
-    {
-      id: 'inv-individual-plus3',
-      token: 'invitado-especial',
-      displayTitle: 'Carlos Mármol',
-      familyGroupId: null,
-      members: [
-        { id: 'm-carlos', name: 'Carlos Mármol', status: 'pending', phone: '+502 5555 7890' },
-      ],
-      maxPlusOnes: 3,
-      selectedPlusOnesCount: 0,
-      plusOneNames: [],
-      notes: '',
-      phone: '+502 5555 7890',
-      tableId: 'tbl-2',
-      eventScope: 'party_only',
-      respondedAt: null,
-      createdAt: now,
-    },
-  ];
-
-  return {
-    settings: DEFAULT_SETTINGS,
-    families,
-    invitations,
-    tables,
-  };
-}
-
 // ==================== LOCAL STORAGE HELPERS (When Firebase is not yet configured) ====================
 
 function ensureLocalSeed() {
   if (!localStorage.getItem(LS_SETTINGS_KEY)) {
-    const seed = getInitialDemoSeed();
-    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(seed.settings));
-    localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify(seed.families));
-    localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify(seed.invitations));
-    localStorage.setItem(LS_TABLES_KEY, JSON.stringify(seed.tables));
+    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+  }
+  if (!localStorage.getItem(LS_FAMILIES_KEY)) {
+    localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify([]));
+  }
+  if (!localStorage.getItem(LS_INVITATIONS_KEY)) {
+    localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify([]));
+  }
+  if (!localStorage.getItem(LS_TABLES_KEY)) {
+    localStorage.setItem(LS_TABLES_KEY, JSON.stringify([]));
   }
 }
 
@@ -395,21 +432,24 @@ export async function initializeFirestoreSettings(): Promise<FirestoreInitStatus
     const ref = doc(db, 'settings', 'general');
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      await setDoc(ref, {
-        ...DEFAULT_SETTINGS,
-        updatedAt: new Date().toISOString(),
-      });
+      await setDoc(
+        ref,
+        stripUndefined({
+          ...DEFAULT_SETTINGS,
+          updatedAt: new Date().toISOString(),
+        })
+      );
     } else {
       const data = snap.data() as Partial<GlobalInvitationSettings>;
       if (!data.dashboardPin) {
         await setDoc(
           ref,
-          {
+          stripUndefined({
             ...DEFAULT_SETTINGS,
             ...data,
             dashboardPin: DEFAULT_SETTINGS.dashboardPin,
             updatedAt: new Date().toISOString(),
-          },
+          }),
           { merge: true }
         );
       }
@@ -458,7 +498,7 @@ export async function fetchGlobalSettings(): Promise<GlobalInvitationSettings> {
         ...DEFAULT_SETTINGS,
         updatedAt: new Date().toISOString(),
       };
-      await setDoc(ref, initialSettings);
+      await setDoc(ref, stripUndefined(initialSettings));
       return initialSettings;
     } catch (err) {
       console.warn(
@@ -480,7 +520,7 @@ export async function verifyDashboardPin(enteredPin: string): Promise<boolean> {
 }
 
 /**
- * Update Global Settings (PIN and/or RSVP Deadline) in Firebase
+ * Update Global Settings (PIN, RSVP Deadline and/or Event Location) in Firebase
  */
 export async function updateGlobalSettings(
   partial: Partial<GlobalInvitationSettings>
@@ -494,7 +534,7 @@ export async function updateGlobalSettings(
 
   const db = getDb();
   if (db) {
-    await setDoc(doc(db, 'settings', 'general'), updated);
+    await setDoc(doc(db, 'settings', 'general'), stripUndefined(updated));
   }
   localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(updated));
   notifyLocalChange();
@@ -520,11 +560,31 @@ export function subscribeToInvitationByToken(
 
   if (db) {
     let unsubFamily: (() => void) | null = null;
-    let currentSettings = DEFAULT_SETTINGS;
+    let currentSettings: GlobalInvitationSettings = DEFAULT_SETTINGS;
+    let currentInv: InvitationRecord | null = null;
+    let currentFamilyInvitations: InvitationRecord[] = [];
+    let currentFamilyGroup: FamilyGroup | null = null;
+    let invLoaded = false;
+
+    const emit = () => {
+      callback({
+        invitation: currentInv,
+        familyInvitations: currentFamilyInvitations,
+        familyGroup: currentFamilyGroup,
+        settings: currentSettings,
+        loading: false,
+      });
+    };
 
     const unsubSettings = onSnapshot(doc(db, 'settings', 'general'), (snap) => {
       if (snap.exists()) {
-        currentSettings = snap.data() as GlobalInvitationSettings;
+        currentSettings = {
+          ...DEFAULT_SETTINGS,
+          ...(snap.data() as Partial<GlobalInvitationSettings>),
+        };
+        if (invLoaded) {
+          emit();
+        }
       }
     });
 
@@ -535,17 +595,20 @@ export function subscribeToInvitationByToken(
 
     const unsubInv = onSnapshot(q, async (querySnap) => {
       if (querySnap.empty) {
-        callback({
-          invitation: null,
-          familyInvitations: [],
-          familyGroup: null,
-          settings: currentSettings,
-          loading: false,
-        });
+        if (unsubFamily) {
+          unsubFamily();
+          unsubFamily = null;
+        }
+        currentInv = null;
+        currentFamilyInvitations = [];
+        currentFamilyGroup = null;
+        invLoaded = true;
+        emit();
         return;
       }
 
       const inv = querySnap.docs[0].data() as InvitationRecord;
+      currentInv = inv;
 
       if (unsubFamily) {
         unsubFamily();
@@ -571,22 +634,16 @@ export function subscribeToInvitationByToken(
           const siblings = famQuerySnap.docs.map(
             (d) => d.data() as InvitationRecord
           );
-          callback({
-            invitation: inv,
-            familyInvitations: siblings,
-            familyGroup: famGroup,
-            settings: currentSettings,
-            loading: false,
-          });
+          currentFamilyInvitations = siblings;
+          currentFamilyGroup = famGroup;
+          invLoaded = true;
+          emit();
         });
       } else {
-        callback({
-          invitation: inv,
-          familyInvitations: [inv],
-          familyGroup: null,
-          settings: currentSettings,
-          loading: false,
-        });
+        currentFamilyInvitations = [inv];
+        currentFamilyGroup = null;
+        invLoaded = true;
+        emit();
       }
     });
 
@@ -763,10 +820,13 @@ export async function submitGuestRsvp(
 
   if (db) {
     const ref = doc(db, 'invitations', invitationId);
-    await setDoc(ref, updatedRecord);
+    await setDoc(ref, stripUndefined(updatedRecord));
 
     // Also attempt saving to the dedicated alerts collection (non-blocking)
-    void setDoc(doc(db, 'alerts', alertRecord.id), alertRecord).catch((err) => {
+    void setDoc(
+      doc(db, 'alerts', alertRecord.id),
+      stripUndefined(alertRecord)
+    ).catch((err) => {
       // If Firestore rules in Firebase console haven't been updated yet,
       // the alert is already safely stored in invitations and won't be lost.
       console.info(
@@ -807,14 +867,17 @@ export function subscribeToDashboardData(
     const settingsRef = doc(db, 'settings', 'general');
     const unsubSettings = onSnapshot(settingsRef, (snap) => {
       if (snap.exists()) {
-        settings = snap.data() as GlobalInvitationSettings;
+        settings = {
+          ...DEFAULT_SETTINGS,
+          ...(snap.data() as Partial<GlobalInvitationSettings>),
+        };
         emit();
       } else {
         const initial: GlobalInvitationSettings = {
           ...DEFAULT_SETTINGS,
           updatedAt: new Date().toISOString(),
         };
-        setDoc(settingsRef, initial).catch(() => {
+        setDoc(settingsRef, stripUndefined(initial)).catch(() => {
           // ignore if rules block write
         });
         settings = initial;
@@ -1005,7 +1068,7 @@ export async function updatePersonPhone(
 
   if (db) {
     const ref = doc(db, 'invitations', invitationId);
-    await setDoc(ref, inv, { merge: true });
+    await setDoc(ref, stripUndefined(inv), { merge: true });
   }
 }
 
@@ -1086,14 +1149,15 @@ export function calculateTableOccupancy(
 export async function upsertInvitationRecord(
   record: InvitationRecord
 ): Promise<void> {
+  const cleanRecord = stripUndefined(record);
   const db = getDb();
   if (db) {
-    await setDoc(doc(db, 'invitations', record.id), record);
+    await setDoc(doc(db, 'invitations', cleanRecord.id), cleanRecord);
   }
   const all = getLocalInvitations();
-  const idx = all.findIndex((i) => i.id === record.id);
-  if (idx >= 0) all[idx] = record;
-  else all.push(record);
+  const idx = all.findIndex((i) => i.id === cleanRecord.id);
+  if (idx >= 0) all[idx] = cleanRecord;
+  else all.push(cleanRecord);
   localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify(all));
   notifyLocalChange();
 }
@@ -1109,33 +1173,125 @@ export async function deleteInvitationRecord(id: string): Promise<void> {
 }
 
 /**
- * Seeds or restores the "Familia Picapiedra" (4 invitations for 5 family members + 1 individual +3)
- * along with reception tables into Firebase Firestore and Local Storage.
+ * Empties guest-related records (invitations, family groups, alerts, and optionally tables)
+ * across Firestore and localStorage without touching global settings/PIN.
  */
-export async function seedPicapiedraExampleToDatabase(): Promise<void> {
-  const seed = getInitialDemoSeed();
+export async function clearGuestDatabase(options?: {
+  includeTables?: boolean;
+}): Promise<{
+  invitations: number;
+  families: number;
+  alerts: number;
+  tables: number;
+}> {
+  const counts = { invitations: 0, families: 0, alerts: 0, tables: 0 };
   const db = getDb();
 
   if (db) {
-    const settingsSnap = await getDoc(doc(db, 'settings', 'general'));
-    if (!settingsSnap.exists()) {
-      await setDoc(doc(db, 'settings', 'general'), seed.settings);
+    const invSnap = await getDocs(collection(db, 'invitations'));
+    for (const d of invSnap.docs) {
+      await deleteDoc(doc(db, 'invitations', d.id));
+      counts.invitations++;
     }
-    for (const fam of seed.families) {
-      await setDoc(doc(db, 'families', fam.id), fam);
+
+    const famSnap = await getDocs(collection(db, 'families'));
+    for (const d of famSnap.docs) {
+      await deleteDoc(doc(db, 'families', d.id));
+      counts.families++;
     }
-    for (const tbl of seed.tables) {
-      await setDoc(doc(db, 'tables', tbl.id), tbl);
+
+    try {
+      const alertSnap = await getDocs(collection(db, 'alerts'));
+      for (const d of alertSnap.docs) {
+        await deleteDoc(doc(db, 'alerts', d.id));
+        counts.alerts++;
+      }
+    } catch {
+      // Ignore if /alerts rules are not published yet
     }
-    for (const inv of seed.invitations) {
-      await setDoc(doc(db, 'invitations', inv.id), inv);
+
+    if (options?.includeTables) {
+      const tblSnap = await getDocs(collection(db, 'tables'));
+      for (const d of tblSnap.docs) {
+        await deleteDoc(doc(db, 'tables', d.id));
+        counts.tables++;
+      }
     }
   }
 
-  localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify(seed.families));
-  localStorage.setItem(LS_TABLES_KEY, JSON.stringify(seed.tables));
-  localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify(seed.invitations));
+  localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify([]));
+  localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify([]));
+  localStorage.setItem(LS_ALERTS_KEY, JSON.stringify([]));
+  if (options?.includeTables) {
+    localStorage.setItem(LS_TABLES_KEY, JSON.stringify([]));
+  }
   notifyLocalChange();
+
+  return counts;
+}
+
+/**
+ * Performs a safe one-time migration reset of the guest database when upgrading
+ * to CURRENT_GUEST_DB_RESET_VERSION, ensuring settings/PIN remain intact.
+ */
+export async function runOneTimeGuestDbResetIfNeeded(): Promise<boolean> {
+  const db = getDb();
+
+  if (db) {
+    try {
+      const settingsRef = doc(db, 'settings', 'general');
+      const snap = await getDoc(settingsRef);
+      if (snap.exists()) {
+        const data = snap.data() as Partial<GlobalInvitationSettings>;
+        if (data.guestDbResetVersion !== CURRENT_GUEST_DB_RESET_VERSION) {
+          await clearGuestDatabase({ includeTables: false });
+          await setDoc(
+            settingsRef,
+            {
+              guestDbResetVersion: CURRENT_GUEST_DB_RESET_VERSION,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+          localStorage.setItem(
+            LS_GUEST_DB_RESET_VERSION_KEY,
+            CURRENT_GUEST_DB_RESET_VERSION
+          );
+          return true;
+        }
+        return false;
+      }
+
+      const initial: GlobalInvitationSettings = {
+        ...DEFAULT_SETTINGS,
+        guestDbResetVersion: CURRENT_GUEST_DB_RESET_VERSION,
+        updatedAt: new Date().toISOString(),
+      };
+      await setDoc(settingsRef, stripUndefined(initial));
+      localStorage.setItem(
+        LS_GUEST_DB_RESET_VERSION_KEY,
+        CURRENT_GUEST_DB_RESET_VERSION
+      );
+      return false;
+    } catch (err) {
+      console.warn(
+        'No se pudo verificar la versión de limpieza única en Firestore:',
+        err
+      );
+      return false;
+    }
+  }
+
+  const localVersion = localStorage.getItem(LS_GUEST_DB_RESET_VERSION_KEY);
+  if (localVersion !== CURRENT_GUEST_DB_RESET_VERSION) {
+    await clearGuestDatabase({ includeTables: false });
+    localStorage.setItem(
+      LS_GUEST_DB_RESET_VERSION_KEY,
+      CURRENT_GUEST_DB_RESET_VERSION
+    );
+    return true;
+  }
+  return false;
 }
 
 // ==================== ALERTS & DEVICE NOTIFICATIONS ====================

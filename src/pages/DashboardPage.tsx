@@ -33,6 +33,7 @@ import {
   Volume2,
   ShieldCheck,
   CheckCheck,
+  MapPin,
 } from 'lucide-react';
 import {
   AdminDevice,
@@ -42,11 +43,15 @@ import {
   FamilyGroup,
   FirestoreInitStatus,
   GlobalInvitationSettings,
+  InvitationAudience,
   InvitationMember,
   InvitationRecord,
+  MemberRole,
   RsvpAlertRecord,
   assignInvitationToTable,
+  buildInvitationGreetingMessage,
   calculateTableOccupancy,
+  clearGuestDatabase,
   deleteAlertRecord,
   deleteFamilyGroup,
   deleteInvitationRecord,
@@ -54,15 +59,16 @@ import {
   generateInvitationToken,
   getLocalDeviceId,
   initializeFirestoreSettings,
+  isKidsInvitation,
   markAlertAsRead,
   markAllAlertsAsRead,
   registerAdminDevice,
-  seedPicapiedraExampleToDatabase,
+  resolveEventLocations,
+  runOneTimeGuestDbResetIfNeeded,
   subscribeToAlerts,
   subscribeToDashboardData,
   unregisterAdminDevice,
   updateGlobalSettings,
-  updateInvitationPhone,
   updatePersonPhone,
   upsertFamilyGroup,
   upsertInvitationRecord,
@@ -94,6 +100,8 @@ interface FlattenedGuest {
   familyGroupId?: string | null;
   familyName?: string;
   eventScope?: EventScope;
+  audienceType: InvitationAudience;
+  memberRole: MemberRole;
 }
 
 export const DashboardPage: React.FC = () => {
@@ -108,6 +116,13 @@ export const DashboardPage: React.FC = () => {
   const [settings, setSettings] = useState<GlobalInvitationSettings>({
     dashboardPin: '2026',
     rsvpDeadline: '2026-11-25T23:59',
+    eventPlace: invitationConfig.eventDetails.receptionPlace,
+    eventAddress: invitationConfig.eventDetails.receptionAddress,
+    eventMapsUrl: invitationConfig.eventDetails.receptionMapsUrl,
+    sameLocationForBaptism: false,
+    baptismPlace: invitationConfig.eventDetails.baptismPlace,
+    baptismAddress: invitationConfig.eventDetails.baptismAddress,
+    baptismMapsUrl: invitationConfig.eventDetails.baptismMapsUrl,
     adminPhoneDad: '',
     adminPhoneMom: '',
     adminDevices: [],
@@ -119,6 +134,7 @@ export const DashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<
     'guests' | 'alerts' | 'tables' | 'invitations' | 'families' | 'settings'
   >('guests');
+  const [dbResetBanner, setDbResetBanner] = useState('');
 
   // Real-time Alerts and Notifications
   const [alerts, setAlerts] = useState<RsvpAlertRecord[]>([]);
@@ -145,6 +161,9 @@ export const DashboardPage: React.FC = () => {
   const [guestScopeFilter, setGuestScopeFilter] = useState<
     'ALL' | 'full' | 'party_only'
   >('ALL');
+  const [guestAudienceFilter, setGuestAudienceFilter] = useState<
+    'ALL' | 'kids_with_adult' | 'adults_only'
+  >('ALL');
   const [guestViewMode, setGuestViewMode] = useState<
     'by-person' | 'by-invitation' | 'by-family'
   >('by-person');
@@ -158,9 +177,12 @@ export const DashboardPage: React.FC = () => {
   const [displayTitle, setDisplayTitle] = useState('');
   const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
   const [invEventScope, setInvEventScope] = useState<EventScope>('full');
+  const [invAudienceType, setInvAudienceType] =
+    useState<InvitationAudience>('adults_only');
   const [maxPlusOnes, setMaxPlusOnes] = useState<0 | 1 | 2 | 3>(0);
   const [customToken, setCustomToken] = useState('');
   const [memberNames, setMemberNames] = useState<string[]>(['']);
+  const [memberRoles, setMemberRoles] = useState<MemberRole[]>(['adult']);
   const [memberPhones, setMemberPhones] = useState<string[]>(['']);
   const [invPhone, setInvPhone] = useState('');
   const [invTableId, setInvTableId] = useState<string>('');
@@ -179,7 +201,29 @@ export const DashboardPage: React.FC = () => {
   // ==================== SETTINGS & FIREBASE ====================
   const [deadlineInput, setDeadlineInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
+  const [eventPlaceInput, setEventPlaceInput] = useState(
+    invitationConfig.eventDetails.receptionPlace
+  );
+  const [eventAddressInput, setEventAddressInput] = useState(
+    invitationConfig.eventDetails.receptionAddress
+  );
+  const [eventMapsUrlInput, setEventMapsUrlInput] = useState(
+    invitationConfig.eventDetails.receptionMapsUrl
+  );
+  const [sameLocationForBaptismInput, setSameLocationForBaptismInput] =
+    useState(false);
+  const [baptismPlaceInput, setBaptismPlaceInput] = useState(
+    invitationConfig.eventDetails.baptismPlace
+  );
+  const [baptismAddressInput, setBaptismAddressInput] = useState(
+    invitationConfig.eventDetails.baptismAddress
+  );
+  const [baptismMapsUrlInput, setBaptismMapsUrlInput] = useState(
+    invitationConfig.eventDetails.baptismMapsUrl
+  );
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
+  const [clearTablesToo, setClearTablesToo] = useState(false);
+  const [clearingDb, setClearingDb] = useState(false);
 
   const existingCreds = getFirebaseCredentials();
   const [fbApiKey, setFbApiKey] = useState(existingCreds?.apiKey ?? '');
@@ -200,12 +244,53 @@ export const DashboardPage: React.FC = () => {
     });
   }, []);
 
+  // Run safe one-time guest DB reset when dashboard unlocks (migrates old demo/test guests)
+  useEffect(() => {
+    if (!unlocked) return;
+    let active = true;
+    void runOneTimeGuestDbResetIfNeeded().then((didReset) => {
+      if (didReset && active) {
+        setDbResetBanner(
+          '✓ La base de datos de invitados fue vaciada correctamente. Ya puedes registrar tus nuevos invitados.'
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [unlocked]);
+
   useEffect(() => {
     if (!unlocked) return;
     const unsub = subscribeToDashboardData((data) => {
       setSettings(data.settings);
       setDeadlineInput(data.settings.rsvpDeadline);
       setNewPinInput(data.settings.dashboardPin);
+      setEventPlaceInput(
+        data.settings.eventPlace ?? invitationConfig.eventDetails.receptionPlace
+      );
+      setEventAddressInput(
+        data.settings.eventAddress ??
+          invitationConfig.eventDetails.receptionAddress
+      );
+      setEventMapsUrlInput(
+        data.settings.eventMapsUrl ??
+          invitationConfig.eventDetails.receptionMapsUrl
+      );
+      setSameLocationForBaptismInput(
+        Boolean(data.settings.sameLocationForBaptism)
+      );
+      setBaptismPlaceInput(
+        data.settings.baptismPlace ?? invitationConfig.eventDetails.baptismPlace
+      );
+      setBaptismAddressInput(
+        data.settings.baptismAddress ??
+          invitationConfig.eventDetails.baptismAddress
+      );
+      setBaptismMapsUrlInput(
+        data.settings.baptismMapsUrl ??
+          invitationConfig.eventDetails.baptismMapsUrl
+      );
       if (data.settings.adminPhoneDad !== undefined) {
         setAdminPhoneDad(data.settings.adminPhoneDad);
       }
@@ -446,20 +531,32 @@ export const DashboardPage: React.FC = () => {
     let fullScopeInvs = 0;
     let partyOnlyScopeInvs = 0;
 
+    let kidsInvitations = 0;
+    let adultsInvitations = 0;
+    let attendingKids = 0;
+    let attendingAdults = 0;
+
     invitations.forEach((inv) => {
       const isPartyOnly = inv.eventScope === 'party_only';
       if (isPartyOnly) partyOnlyScopeInvs++;
       else fullScopeInvs++;
+
+      const kidsInv = isKidsInvitation(inv);
+      if (kidsInv) kidsInvitations++;
+      else adultsInvitations++;
 
       let anyAttending = false;
       let attendingInThisInv = 0;
 
       inv.members.forEach((m) => {
         totalMembers++;
+        const role: MemberRole = m.role || (kidsInv ? 'child' : 'adult');
         if (m.status === 'attending') {
           attendingMembers++;
           attendingInThisInv++;
           anyAttending = true;
+          if (role === 'child') attendingKids++;
+          else attendingAdults++;
         } else if (m.status === 'declined') {
           declinedMembers++;
         } else {
@@ -472,6 +569,7 @@ export const DashboardPage: React.FC = () => {
           ? inv.selectedPlusOnesCount
           : 0;
       totalPlusOnesConfirmed += plusCount;
+      attendingAdults += plusCount;
 
       const totalAttForThisInv = attendingInThisInv + plusCount;
       if (isPartyOnly) {
@@ -511,6 +609,10 @@ export const DashboardPage: React.FC = () => {
       partyOnlyScopeInvs,
       fullScopeAttending,
       partyOnlyScopeAttending,
+      kidsInvitations,
+      adultsInvitations,
+      attendingKids,
+      attendingAdults,
     };
   }, [invitations]);
 
@@ -551,9 +653,14 @@ export const DashboardPage: React.FC = () => {
     invitations.forEach((inv) => {
       const famName = families.find((f) => f.id === inv.familyGroupId)?.name;
       const scope = inv.eventScope || 'full';
+      const audience: InvitationAudience = isKidsInvitation(inv)
+        ? 'kids_with_adult'
+        : 'adults_only';
 
       // Titulares de la invitación
       inv.members.forEach((m, idx) => {
+        const role: MemberRole =
+          m.role || (audience === 'kids_with_adult' ? 'child' : 'adult');
         list.push({
           uniqueId: `mem-${inv.id}-${m.id || idx}`,
           name: m.name,
@@ -568,6 +675,8 @@ export const DashboardPage: React.FC = () => {
           familyGroupId: inv.familyGroupId,
           familyName: famName,
           eventScope: scope,
+          audienceType: audience,
+          memberRole: role,
         });
       });
 
@@ -593,6 +702,8 @@ export const DashboardPage: React.FC = () => {
             familyGroupId: inv.familyGroupId,
             familyName: famName,
             eventScope: scope,
+            audienceType: audience,
+            memberRole: 'adult',
           });
         });
       }
@@ -629,6 +740,14 @@ export const DashboardPage: React.FC = () => {
         return false;
       }
 
+      // Filtro de categoría de público (Niño(s)+Adulto / Solo Adultos)
+      if (
+        guestAudienceFilter !== 'ALL' &&
+        g.audienceType !== guestAudienceFilter
+      ) {
+        return false;
+      }
+
       // Filtro de mesa
       if (guestTableFilter === 'WITH_TABLE' && !g.tableId) return false;
       if (guestTableFilter === 'WITHOUT_TABLE' && g.tableId) return false;
@@ -659,6 +778,89 @@ export const DashboardPage: React.FC = () => {
     guestSearch,
     guestStatusFilter,
     guestScopeFilter,
+    guestAudienceFilter,
+    guestTableFilter,
+    guestFamilyFilter,
+  ]);
+
+  // Filtro consistente para la vista "Por Invitación"
+  const filteredInvitations = useMemo(() => {
+    return invitations.filter((inv) => {
+      const famName = families.find((f) => f.id === inv.familyGroupId)?.name || '';
+      const audience: InvitationAudience = isKidsInvitation(inv)
+        ? 'kids_with_adult'
+        : 'adults_only';
+
+      if (guestSearch.trim()) {
+        const query = guestSearch.toLowerCase().trim();
+        const matchTitle = inv.displayTitle.toLowerCase().includes(query);
+        const matchFam = famName.toLowerCase().includes(query);
+        const matchPhone = (inv.phone || '').toLowerCase().includes(query);
+        const matchMembers = inv.members.some(
+          (m) =>
+            m.name.toLowerCase().includes(query) ||
+            (m.phone || '').toLowerCase().includes(query)
+        );
+        const matchPlus = inv.plusOneNames.some((p) =>
+          p.toLowerCase().includes(query)
+        );
+        if (
+          !matchTitle &&
+          !matchFam &&
+          !matchPhone &&
+          !matchMembers &&
+          !matchPlus
+        ) {
+          return false;
+        }
+      }
+
+      if (guestStatusFilter !== 'ALL') {
+        const hasStatus = inv.members.some((m) => m.status === guestStatusFilter);
+        if (!hasStatus) return false;
+      }
+
+      if (
+        guestScopeFilter !== 'ALL' &&
+        (inv.eventScope || 'full') !== guestScopeFilter
+      ) {
+        return false;
+      }
+
+      if (guestAudienceFilter !== 'ALL' && audience !== guestAudienceFilter) {
+        return false;
+      }
+
+      if (guestTableFilter === 'WITH_TABLE' && !inv.tableId) return false;
+      if (guestTableFilter === 'WITHOUT_TABLE' && inv.tableId) return false;
+      if (
+        guestTableFilter !== 'ALL' &&
+        guestTableFilter !== 'WITH_TABLE' &&
+        guestTableFilter !== 'WITHOUT_TABLE' &&
+        inv.tableId !== guestTableFilter
+      ) {
+        return false;
+      }
+
+      if (guestFamilyFilter !== 'ALL') {
+        if (guestFamilyFilter === 'NONE' && inv.familyGroupId) return false;
+        if (
+          guestFamilyFilter !== 'NONE' &&
+          inv.familyGroupId !== guestFamilyFilter
+        ) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [
+    invitations,
+    families,
+    guestSearch,
+    guestStatusFilter,
+    guestScopeFilter,
+    guestAudienceFilter,
     guestTableFilter,
     guestFamilyFilter,
   ]);
@@ -675,10 +877,13 @@ export const DashboardPage: React.FC = () => {
 
   const handleShareWhatsApp = (inv: InvitationRecord, personPhone?: string) => {
     const url = buildInvitationUrl(inv.token);
+    const greeting = buildInvitationGreetingMessage(inv);
+    const locations = resolveEventLocations(settings);
     const isPartyOnly = inv.eventScope === 'party_only';
-    const text = isPartyOnly
-      ? `✨ Hola *${inv.displayTitle}*, te compartimos tu invitación personal e interactiva para la Celebración del 1er Cumpleaños de *${invitationConfig.protagonistName}* 🎂\n\n⏰ Horario: 2:30 PM\n👉 ${url}`
-      : `✨ Hola *${inv.displayTitle}*, te compartimos tu invitación personal e interactiva para el Almuerzo de Bautizo (11:30 AM) y Celebración de Cumpleaños (2:30 PM) de *${invitationConfig.protagonistName}* 🕊️🎂\n\n👉 ${url}`;
+    const scheduleText = isPartyOnly
+      ? `🎂 *Cumpleaños:* ${invitationConfig.eventDetails.receptionTime}\n📍 *Lugar:* ${locations.receptionPlace}\n🗺️ ${locations.receptionAddress}`
+      : `🕊️ *Bautizo y Almuerzo:* ${invitationConfig.eventDetails.baptismTime} (${locations.baptismPlace} — ${locations.baptismAddress})\n🎂 *Fiesta de Cumpleaños:* ${invitationConfig.eventDetails.receptionTime} (${locations.receptionPlace} — ${locations.receptionAddress})`;
+    const text = `${greeting}\n\n📅 *Fecha:* ${invitationConfig.eventDetails.date}\n${scheduleText}\n\nConfirma tu asistencia aquí 👉 ${url}`;
     const phoneToUse = personPhone || inv.phone;
     const cleanPhone = cleanPhoneNumber(phoneToUse);
 
@@ -700,6 +905,8 @@ export const DashboardPage: React.FC = () => {
   const handleExportCsv = () => {
     const headers = [
       'Invitado / Nombre',
+      'Categoría Invitación',
+      'Rol Persona',
       'Tipo de Asistente',
       'Tipo de Invitación',
       'Horario de Inicio',
@@ -719,6 +926,15 @@ export const DashboardPage: React.FC = () => {
       const timeLabel = isPartyOnly
         ? '2:30 PM'
         : '11:30 AM (Bautizo) / 2:30 PM (Cumpleaños)';
+      const audienceLabel =
+        g.audienceType === 'kids_with_adult'
+          ? 'Niño(s) + Adulto'
+          : 'Solo Adultos';
+      const roleLabel = g.isPlusOne
+        ? 'Acompañante'
+        : g.memberRole === 'child'
+        ? 'Niño/a'
+        : 'Adulto';
       const typeLabel = g.isPlusOne
         ? `Acompañante (+${(g.plusOneIndex ?? 0) + 1})`
         : 'Titular';
@@ -734,6 +950,8 @@ export const DashboardPage: React.FC = () => {
 
       return [
         `"${g.name.replace(/"/g, '""')}"`,
+        `"${audienceLabel}"`,
+        `"${roleLabel}"`,
         `"${typeLabel}"`,
         `"${scopeLabel}"`,
         `"${timeLabel}"`,
@@ -872,23 +1090,48 @@ export const DashboardPage: React.FC = () => {
     setDisplayTitle('');
     setSelectedFamilyId('');
     setInvEventScope('full');
+    setInvAudienceType('adults_only');
     setMaxPlusOnes(0);
     setCustomToken('');
     setMemberNames(['']);
+    setMemberRoles(['adult']);
     setMemberPhones(['']);
     setInvPhone('');
     setInvTableId('');
     setFormFeedback('');
   };
 
+  const handleAudienceTypeChange = (nextAudience: InvitationAudience) => {
+    setInvAudienceType(nextAudience);
+    if (nextAudience === 'kids_with_adult') {
+      if (!editingId) {
+        setMemberRoles(memberNames.map(() => 'child'));
+        if (maxPlusOnes === 0) {
+          setMaxPlusOnes(1);
+        }
+      }
+    } else {
+      setMemberRoles(memberNames.map(() => 'adult'));
+    }
+  };
+
   const handleLoadInvitationForEdit = (inv: InvitationRecord) => {
+    const audience: InvitationAudience = isKidsInvitation(inv)
+      ? 'kids_with_adult'
+      : 'adults_only';
     setEditingId(inv.id);
     setDisplayTitle(inv.displayTitle);
     setSelectedFamilyId(inv.familyGroupId ?? '');
     setInvEventScope(inv.eventScope || 'full');
+    setInvAudienceType(audience);
     setMaxPlusOnes(inv.maxPlusOnes);
     setCustomToken(inv.token);
     setMemberNames(inv.members.map((m) => m.name));
+    setMemberRoles(
+      inv.members.map(
+        (m) => m.role || (audience === 'kids_with_adult' ? 'child' : 'adult')
+      )
+    );
     setMemberPhones(inv.members.map((m) => m.phone || ''));
     setInvPhone(inv.phone || '');
     setInvTableId(inv.tableId || '');
@@ -899,13 +1142,18 @@ export const DashboardPage: React.FC = () => {
   const handleSaveInvitation = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = displayTitle.trim();
-    const cleanedNames = memberNames.map((n) => n.trim()).filter(Boolean);
+    const memberEntries = memberNames
+      .map((rawName, origIdx) => ({
+        name: rawName.trim(),
+        origIdx,
+      }))
+      .filter((item) => item.name.length > 0);
 
     if (!cleanTitle) {
-      setFormFeedback('Ingresa el título visible de la invitación (ej. Esposos Picapiedra).');
+      setFormFeedback('Ingresa el título visible de la invitación (ej. Familia García o Sofía).');
       return;
     }
-    if (cleanedNames.length === 0) {
+    if (memberEntries.length === 0) {
       setFormFeedback('Agrega al menos 1 persona titular en la invitación.');
       return;
     }
@@ -919,7 +1167,7 @@ export const DashboardPage: React.FC = () => {
           targetTable.capacity,
           invitations.filter((i) => i.id !== editingId)
         );
-        const reqSeats = cleanedNames.length;
+        const reqSeats = memberEntries.length;
         if (reqSeats > targetTable.capacity - occ.confirmedCount) {
           const proceed = window.confirm(
             `⚠️ La mesa "${targetTable.name}" solo tiene ${Math.max(
@@ -941,14 +1189,20 @@ export const DashboardPage: React.FC = () => {
       existing?.token ||
       generateInvitationToken(cleanTitle);
 
-    const members: InvitationMember[] = cleanedNames.map((name, idx) => {
-      const prevMember = existing?.members[idx];
-      const assignedPhone = memberPhones[idx]?.trim() || prevMember?.phone || '';
+    const members: InvitationMember[] = memberEntries.map((entry, idx) => {
+      const prevMember = existing?.members[entry.origIdx];
+      const assignedPhone =
+        memberPhones[entry.origIdx]?.trim() || prevMember?.phone || '';
+      const role: MemberRole =
+        invAudienceType === 'kids_with_adult'
+          ? memberRoles[entry.origIdx] || 'child'
+          : 'adult';
       return {
         id: prevMember?.id || `m-${Date.now()}-${idx}`,
-        name,
+        name: entry.name,
         status: prevMember?.status || 'pending',
-        phone: assignedPhone || undefined,
+        role,
+        ...(assignedPhone ? { phone: assignedPhone } : {}),
       };
     });
 
@@ -966,6 +1220,7 @@ export const DashboardPage: React.FC = () => {
       phone: invPhone.trim() || members[0]?.phone || '',
       tableId: invTableId || null,
       eventScope: invEventScope,
+      audienceType: invAudienceType,
       respondedAt: existing?.respondedAt ?? null,
       createdAt: existing?.createdAt || new Date().toISOString(),
     };
@@ -997,9 +1252,51 @@ export const DashboardPage: React.FC = () => {
     await updateGlobalSettings({
       rsvpDeadline: deadlineInput,
       dashboardPin: newPinInput.trim() || '2026',
+      eventPlace:
+        eventPlaceInput.trim() || invitationConfig.eventDetails.receptionPlace,
+      eventAddress:
+        eventAddressInput.trim() ||
+        invitationConfig.eventDetails.receptionAddress,
+      eventMapsUrl: eventMapsUrlInput.trim(),
+      sameLocationForBaptism: sameLocationForBaptismInput,
+      baptismPlace:
+        baptismPlaceInput.trim() || invitationConfig.eventDetails.baptismPlace,
+      baptismAddress:
+        baptismAddressInput.trim() ||
+        invitationConfig.eventDetails.baptismAddress,
+      baptismMapsUrl: baptismMapsUrlInput.trim(),
     });
-    setSettingsSavedMsg('Parámetros guardados en la base de datos.');
-    setTimeout(() => setSettingsSavedMsg(''), 3000);
+    setSettingsSavedMsg(
+      'Parámetros y dirección del evento guardados en la base de datos.'
+    );
+    setTimeout(() => setSettingsSavedMsg(''), 3500);
+  };
+
+  const handleClearGuestDatabase = async () => {
+    const firstConfirm = window.confirm(
+      `¿Estás seguro de que deseas VACIAR toda la base de datos de invitados?\n\nSe eliminarán:\n• Todas las invitaciones (${invitations.length})\n• Todos los grupos familiares (${families.length})\n• Todas las alertas de confirmación${
+        clearTablesToo ? `\n• Todas las mesas (${tables.length})` : ''
+      }\n\nSe conservarán tu PIN, fecha límite, dirección del evento y teléfonos registrados.`
+    );
+    if (!firstConfirm) return;
+
+    const secondConfirm = window.confirm(
+      '⚠️ Confirmación final: Esta acción NO se puede deshacer. ¿Proceder a vaciar los invitados ahora?'
+    );
+    if (!secondConfirm) return;
+
+    setClearingDb(true);
+    try {
+      const deleted = await clearGuestDatabase({
+        includeTables: clearTablesToo,
+      });
+      setDbResetBanner(
+        `✓ Base de datos de invitados vaciada (${deleted.invitations} invitaciones, ${deleted.families} familias, ${deleted.alerts} alertas eliminadas).`
+      );
+      setActiveToast(null);
+    } finally {
+      setClearingDb(false);
+    }
   };
 
   const handleSaveFirebaseCreds = (e: React.FormEvent) => {
@@ -1161,12 +1458,29 @@ export const DashboardPage: React.FC = () => {
         </div>
       </header>
 
+      {dbResetBanner && (
+        <div className="db-reset-banner" role="status">
+          <span>{dbResetBanner}</span>
+          <button
+            type="button"
+            className="btn-card-small"
+            onClick={() => setDbResetBanner('')}
+            title="Cerrar aviso"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Real-time KPI Metrics Grid */}
       <section className="dashboard-stats-grid">
         <div className="stat-card">
           <span>Total Registrados</span>
           <strong>{stats.totalPeople}</strong>
-          <small>{stats.totalInvitations} invitaciones / tokens</small>
+          <small>
+            {stats.totalInvitations} inv. • {stats.kidsInvitations} niño(s)+adulto •{' '}
+            {stats.adultsInvitations} solo adultos
+          </small>
         </div>
         <div className="stat-card is-scope-full">
           <span>🕊️ Bautizo y Almuerzo (11:30 AM)</span>
@@ -1312,6 +1626,12 @@ export const DashboardPage: React.FC = () => {
               <CheckCircle2 size={14} />
               <span>Asisten:</span> <strong>{stats.attendingTotal}</strong>
             </span>
+            <span className="guest-kpi-pill is-tabled">
+              <span>🧒 Niños asisten:</span> <strong>{stats.attendingKids}</strong>
+            </span>
+            <span className="guest-kpi-pill is-tabled">
+              <span>👤 Adultos asisten:</span> <strong>{stats.attendingAdults}</strong>
+            </span>
             <span className="guest-kpi-pill is-declined">
               <XCircle size={14} />
               <span>No Asisten:</span> <strong>{stats.declinedMembers}</strong>
@@ -1401,6 +1721,19 @@ export const DashboardPage: React.FC = () => {
                 <option value="full">🕊️ Bautizo + Cumpleaños (11:30 AM)</option>
                 <option value="party_only">🎂 Solo Cumpleaños (2:30 PM)</option>
               </select>
+
+              <select
+                value={guestAudienceFilter}
+                onChange={(e) =>
+                  setGuestAudienceFilter(
+                    e.target.value as 'ALL' | 'kids_with_adult' | 'adults_only'
+                  )
+                }
+              >
+                <option value="ALL">Todos los públicos</option>
+                <option value="kids_with_adult">🧒 Niño(s) + Adulto</option>
+                <option value="adults_only">👤 Solo Adultos</option>
+              </select>
             </div>
           </div>
 
@@ -1411,7 +1744,7 @@ export const DashboardPage: React.FC = () => {
                 <thead>
                   <tr>
                     <th>Persona / Invitado</th>
-                    <th>Evento / Horario</th>
+                    <th>Evento / Público</th>
                     <th>Familia / Grupo</th>
                     <th>Estado</th>
                     <th>Teléfono / WhatsApp</th>
@@ -1436,7 +1769,16 @@ export const DashboardPage: React.FC = () => {
                           {/* Nombre del invitado */}
                           <td>
                             <div className="guest-name-cell">
-                              <span className="guest-primary-name">{guest.name}</span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span className="guest-primary-name">{guest.name}</span>
+                                <span
+                                  className={`member-role-pill ${
+                                    guest.memberRole === 'child' ? 'is-child' : 'is-adult'
+                                  }`}
+                                >
+                                  {guest.memberRole === 'child' ? '🧒 Niño/a' : '👤 Adulto'}
+                                </span>
+                              </div>
                               <span className="guest-inv-source">
                                 Invitación: <em>{guest.invitationTitle}</em>
                               </span>
@@ -1446,23 +1788,36 @@ export const DashboardPage: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* Evento / Horario */}
+                          {/* Evento / Horario y Categoría de Público */}
                           <td>
-                            {guest.eventScope === 'party_only' ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                              {guest.eventScope === 'party_only' ? (
+                                <span
+                                  className="scope-tag is-party"
+                                  title="Invitado a la Celebración de Cumpleaños a las 2:30 PM"
+                                >
+                                  🎂 Cumpleaños (2:30 PM)
+                                </span>
+                              ) : (
+                                <span
+                                  className="scope-tag is-full"
+                                  title="Invitado al Almuerzo de Bautizo (11:30 AM) y Fiesta de Cumpleaños"
+                                >
+                                  🕊️ Bautizo (11:30 AM) + Cumple
+                                </span>
+                              )}
                               <span
-                                className="scope-tag is-party"
-                                title="Invitado a la Celebración de Cumpleaños a las 2:30 PM"
+                                className={`audience-badge ${
+                                  guest.audienceType === 'kids_with_adult'
+                                    ? 'is-kids'
+                                    : 'is-adults'
+                                }`}
                               >
-                                🎂 Cumpleaños (2:30 PM)
+                                {guest.audienceType === 'kids_with_adult'
+                                  ? '🧒 Niño(s) + Adulto'
+                                  : '👤 Solo Adultos'}
                               </span>
-                            ) : (
-                              <span
-                                className="scope-tag is-full"
-                                title="Invitado al Almuerzo de Bautizo (11:30 AM) y Fiesta de Cumpleaños"
-                              >
-                                🕊️ Bautizo (11:30 AM) + Cumple
-                              </span>
-                            )}
+                            </div>
                           </td>
 
                           {/* Familia */}
@@ -1649,39 +2004,76 @@ export const DashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {invitations.map((inv) => {
-                    const famName = families.find((f) => f.id === inv.familyGroupId)?.name;
-                    return (
-                      <tr key={inv.id}>
-                        <td>
-                          <div className="guest-name-cell">
-                            <span className="guest-primary-name">{inv.displayTitle}</span>
-                            {famName && <span className="badge-family">{famName}</span>}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            {inv.members.map((m) => (
-                              <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span>{m.name}</span>
-                                {m.phone && <small style={{ color: '#685434' }}>({m.phone})</small>}
-                                <span className={`status-tag is-${m.status}`} style={{ fontSize: '0.7rem' }}>
-                                  {m.status === 'attending'
-                                    ? '✓ Asiste'
-                                    : m.status === 'declined'
-                                    ? '✕ No'
-                                    : '⏳'}
+                  {filteredInvitations.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: '30px' }}>
+                        No se encontraron invitaciones con los filtros seleccionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredInvitations.map((inv) => {
+                      const famName = families.find((f) => f.id === inv.familyGroupId)?.name;
+                      const kidsInv = isKidsInvitation(inv);
+                      return (
+                        <tr key={inv.id}>
+                          <td>
+                            <div className="guest-name-cell">
+                              <span className="guest-primary-name">{inv.displayTitle}</span>
+                              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '3px' }}>
+                                <span
+                                  className={`scope-badge is-${inv.eventScope || 'full'}`}
+                                >
+                                  {inv.eventScope === 'party_only'
+                                    ? '🎂 Solo Cumpleaños'
+                                    : '🕊️ Bautizo + Cumple'}
                                 </span>
+                                <span
+                                  className={`audience-badge ${
+                                    kidsInv ? 'is-kids' : 'is-adults'
+                                  }`}
+                                >
+                                  {kidsInv ? '🧒 Niño(s) + Adulto' : '👤 Solo Adultos'}
+                                </span>
+                                {famName && <span className="badge-family">{famName}</span>}
                               </div>
-                            ))}
-                            {inv.selectedPlusOnesCount > 0 && inv.plusOneNames.length > 0 && (
-                              <small style={{ color: '#7a5513' }}>
-                                <strong>+ {inv.selectedPlusOnesCount} acompañantes:</strong>{' '}
-                                {inv.plusOneNames.join(', ')}
-                              </small>
-                            )}
-                          </div>
-                        </td>
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              {inv.members.map((m) => (
+                                <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span>{m.name}</span>
+                                  {(kidsInv || m.role) && (
+                                    <span
+                                      className={`member-role-pill ${
+                                        (m.role || (kidsInv ? 'child' : 'adult')) === 'child'
+                                          ? 'is-child'
+                                          : 'is-adult'
+                                      }`}
+                                    >
+                                      {(m.role || (kidsInv ? 'child' : 'adult')) === 'child'
+                                        ? 'Niño/a'
+                                        : 'Adulto'}
+                                    </span>
+                                  )}
+                                  {m.phone && <small style={{ color: '#685434' }}>({m.phone})</small>}
+                                  <span className={`status-tag is-${m.status}`} style={{ fontSize: '0.7rem' }}>
+                                    {m.status === 'attending'
+                                      ? '✓ Asiste'
+                                      : m.status === 'declined'
+                                      ? '✕ No'
+                                      : '⏳'}
+                                  </span>
+                                </div>
+                              ))}
+                              {inv.selectedPlusOnesCount > 0 && inv.plusOneNames.length > 0 && (
+                                <small style={{ color: '#7a5513' }}>
+                                  <strong>+ {inv.selectedPlusOnesCount} acompañantes:</strong>{' '}
+                                  {inv.plusOneNames.join(', ')}
+                                </small>
+                              )}
+                            </div>
+                          </td>
                         <td>
                           <div className="guest-phone-cell">
                             {inv.phone ? (
@@ -1747,7 +2139,8 @@ export const DashboardPage: React.FC = () => {
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2785,6 +3178,52 @@ export const DashboardPage: React.FC = () => {
                 />
               </div>
 
+              {/* Selector de Categoría de Público (Niño(s)+Adulto vs Solo Adultos) */}
+              <div className="form-group">
+                <label>
+                  <Users size={14} /> Categoría de Invitados (Público y Mensaje)
+                </label>
+                <div className="scope-selection-grid">
+                  <label
+                    className={`scope-select-box ${
+                      invAudienceType === 'kids_with_adult' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="invAudience"
+                      checked={invAudienceType === 'kids_with_adult'}
+                      onChange={() => handleAudienceTypeChange('kids_with_adult')}
+                    />
+                    <div>
+                      <strong>🧒 Niño(s) + 1 Adulto acompañante</strong>
+                      <p>
+                        Saluda a los niños por su nombre e incluye espacio reservado para 1 adulto acompañante.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`scope-select-box ${
+                      invAudienceType === 'adults_only' ? 'is-selected' : ''
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="invAudience"
+                      checked={invAudienceType === 'adults_only'}
+                      onChange={() => handleAudienceTypeChange('adults_only')}
+                    />
+                    <div>
+                      <strong>👤 Solo Adultos</strong>
+                      <p>
+                        Invitación exclusiva para adulto(s) con el saludo personalizado de Christopher Gabriel.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
               {/* Selector de Tipo de Evento / Horario */}
               <div className="form-group">
                 <label>
@@ -2905,21 +3344,42 @@ export const DashboardPage: React.FC = () => {
               {/* Lista de Personas Titulares en esta Invitación */}
               <div className="form-group">
                 <label>
-                  Personas en esta invitación (nombre y teléfono individual)
+                  Personas en esta invitación (nombre, rol y teléfono individual)
                 </label>
                 <div className="members-inputs-stack">
                   {memberNames.map((name, idx) => (
-                    <div key={idx} className="member-input-row" style={{ display: 'flex', gap: '8px' }}>
+                    <div key={idx} className="member-input-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      {invAudienceType === 'kids_with_adult' && (
+                        <select
+                          className="member-role-select"
+                          value={memberRoles[idx] || 'child'}
+                          onChange={(e) => {
+                            const copy = [...memberRoles];
+                            copy[idx] = e.target.value as MemberRole;
+                            setMemberRoles(copy);
+                          }}
+                          aria-label="Rol de la persona"
+                        >
+                          <option value="child">🧒 Niño/a</option>
+                          <option value="adult">👤 Adulto</option>
+                        </select>
+                      )}
                       <input
                         type="text"
-                        placeholder={`Nombre persona #${idx + 1}`}
+                        placeholder={
+                          invAudienceType === 'kids_with_adult'
+                            ? memberRoles[idx] === 'adult'
+                              ? 'Nombre del adulto acompañante'
+                              : `Nombre del niño/a #${idx + 1}`
+                            : `Nombre persona #${idx + 1}`
+                        }
                         value={name}
                         onChange={(e) => {
                           const copy = [...memberNames];
                           copy[idx] = e.target.value;
                           setMemberNames(copy);
                         }}
-                        style={{ flex: 1.2 }}
+                        style={{ flex: 1.2, minWidth: '150px' }}
                         required
                       />
                       <input
@@ -2939,6 +3399,7 @@ export const DashboardPage: React.FC = () => {
                           className="btn-icon-danger"
                           onClick={() => {
                             setMemberNames(memberNames.filter((_, i) => i !== idx));
+                            setMemberRoles(memberRoles.filter((_, i) => i !== idx));
                             setMemberPhones(memberPhones.filter((_, i) => i !== idx));
                           }}
                           title="Quitar persona"
@@ -2949,19 +3410,72 @@ export const DashboardPage: React.FC = () => {
                     </div>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  className="btn-add-member-line"
-                  onClick={() => {
-                    setMemberNames([...memberNames, '']);
-                    setMemberPhones([...memberPhones, '']);
-                  }}
-                >
-                  <Plus size={14} />
-                  <span>
-                    Agregar otra persona titular a esta misma invitación (ej. Esposa/Esposo)
-                  </span>
-                </button>
+
+                {invAudienceType === 'kids_with_adult' ? (
+                  <div className="member-add-actions-row">
+                    <button
+                      type="button"
+                      className="btn-add-member-line"
+                      onClick={() => {
+                        setMemberNames([...memberNames, '']);
+                        setMemberRoles([...memberRoles, 'child']);
+                        setMemberPhones([...memberPhones, '']);
+                      }}
+                    >
+                      <Plus size={14} />
+                      <span>Agregar otro niño/a</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-add-member-line"
+                      onClick={() => {
+                        setMemberNames([...memberNames, '']);
+                        setMemberRoles([...memberRoles, 'adult']);
+                        setMemberPhones([...memberPhones, '']);
+                      }}
+                    >
+                      <Plus size={14} />
+                      <span>Agregar adulto acompañante</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-add-member-line"
+                    onClick={() => {
+                      setMemberNames([...memberNames, '']);
+                      setMemberRoles([...memberRoles, 'adult']);
+                      setMemberPhones([...memberPhones, '']);
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>
+                      Agregar otra persona titular a esta misma invitación (ej. Esposa/Esposo)
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Vista previa en vivo del mensaje personalizado */}
+              <div className="invitation-greeting-preview">
+                <span className="preview-kicker">
+                  Vista previa del texto base que verá el invitado:
+                </span>
+                <p>
+                  {buildInvitationGreetingMessage({
+                    audienceType: invAudienceType,
+                    displayTitle,
+                    members: memberNames.map((n, idx) => ({
+                      id: `preview-${idx}`,
+                      name: n,
+                      status: 'pending',
+                      role:
+                        invAudienceType === 'kids_with_adult'
+                          ? memberRoles[idx] || 'child'
+                          : 'adult',
+                    })),
+                  })}
+                </p>
               </div>
 
               <div className="form-group">
@@ -3006,6 +3520,7 @@ export const DashboardPage: React.FC = () => {
               {invitations.map((inv) => {
                 const famName = families.find((f) => f.id === inv.familyGroupId)?.name;
                 const assignedTable = tables.find((t) => t.id === inv.tableId);
+                const kidsInv = isKidsInvitation(inv);
 
                 return (
                   <article key={inv.id} className="inv-admin-card">
@@ -3022,6 +3537,14 @@ export const DashboardPage: React.FC = () => {
                             {inv.eventScope === 'party_only'
                               ? '🎂 Solo Cumpleaños'
                               : '🕊️ Bautizo + Cumple'}
+                          </span>
+
+                          <span
+                            className={`audience-badge ${
+                              kidsInv ? 'is-kids' : 'is-adults'
+                            }`}
+                          >
+                            {kidsInv ? '🧒 Niño(s) + Adulto' : '👤 Solo Adultos'}
                           </span>
 
                           <span className="badge-plus">
@@ -3088,8 +3611,21 @@ export const DashboardPage: React.FC = () => {
                     <div className="inv-members-status-list">
                       {inv.members.map((m) => (
                         <div key={m.id} className="member-status-pill-row">
-                          <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             <span>{m.name}</span>
+                            {(kidsInv || m.role) && (
+                              <span
+                                className={`member-role-pill ${
+                                  (m.role || (kidsInv ? 'child' : 'adult')) === 'child'
+                                    ? 'is-child'
+                                    : 'is-adult'
+                                }`}
+                              >
+                                {(m.role || (kidsInv ? 'child' : 'adult')) === 'child'
+                                  ? 'Niño/a'
+                                  : 'Adulto'}
+                              </span>
+                            )}
                             {m.phone && (
                               <small style={{ color: '#776241' }}>({m.phone})</small>
                             )}
@@ -3251,32 +3787,135 @@ export const DashboardPage: React.FC = () => {
                 />
               </div>
 
+              <div className="settings-subsection-box">
+                <h3>
+                  <MapPin size={16} /> Dirección del Evento (Variable editable)
+                </h3>
+                <p className="panel-helper" style={{ marginBottom: '10px' }}>
+                  Cambia aquí el lugar, dirección y enlace de Google Maps; se actualizará en todas las invitaciones en tiempo real.
+                </p>
+
+                <div className="form-group">
+                  <label>Lugar del evento / recepción (Cumpleaños 2:30 PM)</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. Jardín El Pequeño Principito"
+                    value={eventPlaceInput}
+                    onChange={(e) => setEventPlaceInput(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Dirección del evento</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. 4ta Calle 12-45 Zona 10, Ciudad de Guatemala"
+                    value={eventAddressInput}
+                    onChange={(e) => setEventAddressInput(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Enlace de Google Maps (opcional)</label>
+                  <input
+                    type="url"
+                    placeholder="https://maps.google.com/?q=..."
+                    value={eventMapsUrlInput}
+                    onChange={(e) => setEventMapsUrlInput(e.target.value)}
+                  />
+                  <small>
+                    Si se deja vacío, se genera automáticamente un enlace de búsqueda en Google Maps usando la dirección escrita arriba.
+                  </small>
+                </div>
+
+                <label className="settings-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={sameLocationForBaptismInput}
+                    onChange={(e) =>
+                      setSameLocationForBaptismInput(e.target.checked)
+                    }
+                  />
+                  <span>
+                    El Almuerzo de Bautizo (11:30 AM) es en la misma dirección
+                  </span>
+                </label>
+
+                {!sameLocationForBaptismInput && (
+                  <div className="settings-baptism-subfields">
+                    <div className="form-group">
+                      <label>Lugar del Bautizo y Almuerzo (11:30 AM)</label>
+                      <input
+                        type="text"
+                        placeholder="Ej. Parroquia Nuestra Señora de las Estrellas"
+                        value={baptismPlaceInput}
+                        onChange={(e) => setBaptismPlaceInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Dirección del Bautizo y Almuerzo</label>
+                      <input
+                        type="text"
+                        placeholder="Dirección de la iglesia o salón"
+                        value={baptismAddressInput}
+                        onChange={(e) => setBaptismAddressInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Enlace de Google Maps del Bautizo (opcional)</label>
+                      <input
+                        type="url"
+                        placeholder="https://maps.google.com/?q=..."
+                        value={baptismMapsUrlInput}
+                        onChange={(e) => setBaptismMapsUrlInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {settingsSavedMsg && (
                 <div className="form-feedback-banner">{settingsSavedMsg}</div>
               )}
 
               <button type="submit" className="btn-start-journey">
-                Guardar parámetros en base de datos
+                Guardar parámetros y dirección en base de datos
               </button>
             </form>
 
             <hr className="panel-divider" />
 
-            <h3>Datos de Ejemplo (Familia Picapiedra y Mesas)</h3>
-            <p className="panel-helper">
-              Restaura o sube a Firebase el ejemplo completo de la{' '}
-              <strong>Familia Picapiedra</strong> con mesas asignadas, números de WhatsApp y acompañantes.
-            </p>
-            <button
-              type="button"
-              className="btn-secondary-journey"
-              onClick={async () => {
-                await seedPicapiedraExampleToDatabase();
-                alert('¡Datos de demostración y mesas cargados en la base de datos!');
-              }}
-            >
-              Cargar ejemplo Familia Picapiedra y Mesas
-            </button>
+            <div className="danger-zone-box">
+              <h3>🗑️ Vaciar Base de Datos de Invitados</h3>
+              <p className="panel-helper" style={{ marginBottom: '10px' }}>
+                Elimina todas las invitaciones, grupos familiares y alertas de confirmación para empezar con una lista limpia. Tu PIN, fecha límite, dirección del evento y teléfonos de papás se conservan intactos.
+              </p>
+
+              <label className="settings-checkbox-row" style={{ marginBottom: '12px' }}>
+                <input
+                  type="checkbox"
+                  checked={clearTablesToo}
+                  onChange={(e) => setClearTablesToo(e.target.checked)}
+                />
+                <span>También eliminar las mesas configuradas ({tables.length})</span>
+              </label>
+
+              <button
+                type="button"
+                className="btn-danger-clear"
+                onClick={handleClearGuestDatabase}
+                disabled={clearingDb}
+              >
+                <Trash2 size={15} />
+                <span>
+                  {clearingDb
+                    ? 'Vaciando base de datos...'
+                    : 'Vaciar invitados, familias y alertas'}
+                </span>
+              </button>
+            </div>
           </section>
 
           <section className="dashboard-panel">

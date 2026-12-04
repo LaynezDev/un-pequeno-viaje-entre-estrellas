@@ -273,7 +273,7 @@ export const App: React.FC = () => {
   }
 
   if (!webglSupported) {
-    return <WebGLFallback />;
+    return <WebGLFallback settings={settings} />;
   }
 
   const reducedMotion = prefersReducedMotion || paused;

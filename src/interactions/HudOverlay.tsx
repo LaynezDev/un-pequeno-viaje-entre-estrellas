@@ -32,7 +32,10 @@ import {
   GlobalInvitationSettings,
   InvitationMember,
   InvitationRecord,
+  buildInvitationGreetingMessage,
+  isKidsInvitation,
   isModificationAllowed,
+  resolveEventLocations,
   submitGuestRsvp,
 } from '../services/invitationService';
 
@@ -118,6 +121,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const canModify = isModificationAllowed(settings.rsvpDeadline);
   const anyMemberAttending = draftMembers.some((m) => m.status === 'attending');
+  const locations = resolveEventLocations(settings);
+  const greetingMessage = buildInvitationGreetingMessage(invitation);
+  const kidsMode = isKidsInvitation(invitation);
 
   const handleSetMemberStatus = (
     memberId: string,
@@ -506,6 +512,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               )}
             </div>
 
+            {/* Staggered Personal Greeting Letter */}
+            <div className="invitation-personal-message-box stagger-item-2">
+              <p>{greetingMessage}</p>
+            </div>
+
             {/* Staggered Section 2: Baptism & Reception Grid */}
             <div
               className={`invitation-events-grid ${
@@ -522,14 +533,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     <Clock size={14} />
                     <strong>{invitationConfig.eventDetails.baptismTime}</strong>
                   </div>
-                  <p className="event-place-name">
-                    {invitationConfig.eventDetails.baptismPlace}
-                  </p>
+                  <p className="event-place-name">{locations.baptismPlace}</p>
                   <p className="event-place-address">
-                    {invitationConfig.eventDetails.baptismAddress}
+                    {locations.baptismAddress}
                   </p>
                   <a
-                    href={invitationConfig.eventDetails.baptismMapsUrl}
+                    href={locations.baptismMapsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn-maps-link"
@@ -557,11 +566,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <Clock size={14} />
                   <strong>{invitationConfig.eventDetails.receptionTime}</strong>
                 </div>
-                <p className="event-place-name">
-                  {invitationConfig.eventDetails.receptionPlace}
-                </p>
+                <p className="event-place-name">{locations.receptionPlace}</p>
                 <p className="event-place-address">
-                  {invitationConfig.eventDetails.receptionAddress}
+                  {locations.receptionAddress}
                 </p>
                 {invitation.eventScope !== 'party_only' && (
                   <p className="event-shared-note">
@@ -569,7 +576,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </p>
                 )}
                 <a
-                  href={invitationConfig.eventDetails.receptionMapsUrl}
+                  href={locations.receptionMapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-maps-link"
@@ -605,43 +612,58 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </div>
 
-              {/* List of individual members in this invitation (e.g. Juan & María in Esposos Picapiedra) */}
+              {/* List of individual members in this invitation */}
               <div className="rsvp-members-checklist">
-                {draftMembers.map((member) => (
-                  <div key={member.id} className="rsvp-member-row">
-                    <span className="rsvp-member-name">{member.name}</span>
+                {draftMembers.map((member) => {
+                  const showRoleBadge = kidsMode || Boolean(member.role);
+                  const isChildRole = member.role === 'child' || (kidsMode && !member.role);
+                  return (
+                    <div key={member.id} className="rsvp-member-row">
+                      <span className="rsvp-member-name">
+                        <span>{member.name}</span>
+                        {showRoleBadge && (
+                          <span
+                            className={`member-role-pill ${
+                              isChildRole ? 'is-child' : 'is-adult'
+                            }`}
+                          >
+                            {isChildRole ? '🧒 Niño/a' : '👤 Adulto'}
+                          </span>
+                        )}
+                      </span>
 
-                    <div className="rsvp-member-toggle-group">
-                      <button
-                        type="button"
-                        disabled={!canModify}
-                        className={`btn-attendance-choice is-yes ${
-                          member.status === 'attending' ? 'is-selected' : ''
-                        }`}
-                        onClick={() =>
-                          handleSetMemberStatus(member.id, 'attending')
-                        }
-                      >
-                        <Check size={14} />
-                        <span>Sí asiste</span>
-                      </button>
+                      <div className="rsvp-member-toggle-group">
+                        <button
+                          type="button"
+                          disabled={!canModify}
+                          className={`btn-attendance-choice is-yes ${
+                            member.status === 'attending' ? 'is-selected' : ''
+                          }`}
+                          onClick={() =>
+                            handleSetMemberStatus(member.id, 'attending')
+                          }
+                        >
+                          <Check size={14} />
+                          <span>Sí asiste</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={!canModify}
-                        className={`btn-attendance-choice is-no ${
-                          member.status === 'declined' ? 'is-selected' : ''
-                        }`}
-                        onClick={() =>
-                          handleSetMemberStatus(member.id, 'declined')
-                        }
-                      >
-                        <X size={14} />
-                        <span>No asiste</span>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={!canModify}
+                          className={`btn-attendance-choice is-no ${
+                            member.status === 'declined' ? 'is-selected' : ''
+                          }`}
+                          onClick={() =>
+                            handleSetMemberStatus(member.id, 'declined')
+                          }
+                        >
+                          <X size={14} />
+                          <span>No asiste</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Plus-Ones (+1 / +2 / +3) Section: ONLY shown if maxPlusOnes > 0 AND at least one member attends */}
@@ -651,8 +673,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     <label>
                       <UserPlus size={15} />
                       <span>
-                        Acompañantes adicionales (hasta +{invitation.maxPlusOnes}
-                        ):
+                        {kidsMode
+                          ? `Adulto acompañante (hasta +${invitation.maxPlusOnes}):`
+                          : `Acompañantes adicionales (hasta +${invitation.maxPlusOnes}):`}
                       </span>
                     </label>
                     <select
@@ -687,9 +710,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                           type="text"
                           disabled={!canModify}
                           className="rsvp-name-input"
-                          placeholder={`Nombre completo del acompañante #${
-                            idx + 1
-                          } (obligatorio)`}
+                          placeholder={
+                            kidsMode && idx === 0
+                              ? 'Nombre completo del adulto acompañante (mamá, papá o responsable)'
+                              : `Nombre completo del acompañante #${
+                                  idx + 1
+                                } (obligatorio)`
+                          }
                           value={draftPlusNames[idx] ?? ''}
                           onChange={(e) =>
                             handlePlusNameChange(idx, e.target.value)

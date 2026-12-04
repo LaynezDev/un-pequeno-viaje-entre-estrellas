@@ -3108,3 +3108,196 @@ body,
   padding: 2px;
   margin-left: auto;
 }
+
+/* ==================== PERSONALIZED GREETING, AUDIENCE BADGES & EVENT LOCATION ==================== */
+
+.invitation-personal-message-box {
+  background: linear-gradient(135deg, #fffcf2 0%, #fcf4df 100%);
+  border: 1.5px solid #e6cb8e;
+  border-left: 4px solid #c99635;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin: 4px 0 12px;
+  box-shadow: 0 4px 14px rgba(138, 98, 28, 0.08);
+  text-align: left;
+}
+
+.invitation-personal-message-box p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.52;
+  color: #3a2b14;
+  font-weight: 500;
+}
+
+.rsvp-member-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audience-badge,
+.member-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.audience-badge.is-kids,
+.member-role-pill.is-child {
+  background: #e6f6f0;
+  color: #146348;
+  border: 1px solid #9fdcc4;
+}
+
+.audience-badge.is-adults,
+.member-role-pill.is-adult {
+  background: #eef2fa;
+  color: #274472;
+  border: 1px solid #bfd0ee;
+}
+
+.member-role-select {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #d4c29e;
+  background: #fffcf5;
+  color: #3b2c14;
+  font-size: 0.82rem;
+  font-weight: 600;
+  min-width: 112px;
+}
+
+.member-add-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.invitation-greeting-preview {
+  background: #fffaf0;
+  border: 1.5px dashed #d6b66f;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 4px;
+}
+
+.invitation-greeting-preview .preview-kicker {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #8c6622;
+  margin-bottom: 5px;
+}
+
+.invitation-greeting-preview p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: #3d2e15;
+}
+
+.settings-subsection-box {
+  background: #fffcf5;
+  border: 1.5px solid #e2d1ae;
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-subsection-box h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.96rem;
+  color: #3b2c14;
+}
+
+.settings-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #3f2f16;
+  cursor: pointer;
+}
+
+.settings-checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #9e6d19;
+  cursor: pointer;
+}
+
+.settings-baptism-subfields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #dfceb0;
+}
+
+.danger-zone-box {
+  background: #fff5f5;
+  border: 1.5px solid #f0b8bd;
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.danger-zone-box h3 {
+  margin: 0 0 6px;
+  font-size: 0.96rem;
+  color: #8d1e29;
+}
+
+.btn-danger-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid #b92b39;
+  background: #c93443;
+  color: #fff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s ease, opacity 0.2s ease;
+}
+
+.btn-danger-clear:hover:not(:disabled) {
+  background: #a82532;
+}
+
+.btn-danger-clear:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.db-reset-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #e6f6ec;
+  border: 1.5px solid #8fd4a8;
+  color: #165c32;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}

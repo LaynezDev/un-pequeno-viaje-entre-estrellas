@@ -1,10 +1,20 @@
 import React from 'react';
 import { invitationConfig } from '../config/invitationConfig';
+import {
+  GlobalInvitationSettings,
+  resolveEventLocations,
+} from '../services/invitationService';
+
+interface WebGLFallbackProps {
+  settings?: GlobalInvitationSettings;
+}
 
 /**
  * Functional visual fallback if the device/browser does not support WebGL
  */
-export const WebGLFallback: React.FC = () => {
+export const WebGLFallback: React.FC<WebGLFallbackProps> = ({ settings }) => {
+  const locations = resolveEventLocations(settings);
+
   return (
     <div className="webgl-fallback">
       <div className="fallback-card">
@@ -18,12 +28,12 @@ export const WebGLFallback: React.FC = () => {
         </p>
         <p>
           <strong>Bautizo:</strong> {invitationConfig.eventDetails.baptismTime} —{' '}
-          {invitationConfig.eventDetails.baptismPlace}
+          {locations.baptismPlace} ({locations.baptismAddress})
         </p>
         <p>
           <strong>Celebración:</strong>{' '}
           {invitationConfig.eventDetails.receptionTime} —{' '}
-          {invitationConfig.eventDetails.receptionPlace}
+          {locations.receptionPlace} ({locations.receptionAddress})
         </p>
       </div>
     </div>
