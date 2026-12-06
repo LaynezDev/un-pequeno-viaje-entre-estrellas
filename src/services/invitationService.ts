@@ -1172,6 +1172,168 @@ export async function deleteInvitationRecord(id: string): Promise<void> {
   notifyLocalChange();
 }
 
+export interface CsvImportItem {
+  displayTitle: string;
+  audienceType: InvitationAudience;
+  eventScope: EventScope;
+  members: { name: string; role: MemberRole; phone?: string }[];
+  maxPlusOnes: 0 | 1 | 2 | 3;
+  phone: string;
+  familyName: string;
+  tableName: string;
+  token: string;
+}
+
+/**
+ * Batch-imports validated guest invitations from a parsed CSV list,
+ * automatically resolving or creating referenced FamilyGroups and EventTables.
+ */
+export async function bulkImportInvitationsFromCsv(
+  items: CsvImportItem[]
+): Promise<{
+  importedInvitations: number;
+  createdFamilies: number;
+  createdTables: number;
+}> {
+  if (items.length === 0) {
+    return { importedInvitations: 0, createdFamilies: 0, createdTables: 0 };
+  }
+
+  const db = getDb();
+  const baseTs = Date.now();
+  const nowIso = new Date().toISOString();
+
+  let currentFamilies: FamilyGroup[] = getLocalFamilies();
+  let currentTables: EventTable[] = getLocalTables();
+  let currentInvitations: InvitationRecord[] = getLocalInvitations();
+
+  if (db) {
+    const [famSnap, tblSnap, invSnap] = await Promise.all([
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'tables')),
+      getDocs(collection(db, 'invitations')),
+    ]);
+    currentFamilies = famSnap.docs.map((d) => d.data() as FamilyGroup);
+    currentTables = tblSnap.docs.map((d) => d.data() as EventTable);
+    currentInvitations = invSnap.docs.map((d) => d.data() as InvitationRecord);
+  }
+
+  const familyByName = new Map<string, FamilyGroup>();
+  currentFamilies.forEach((f) => {
+    familyByName.set(f.name.trim().toLowerCase(), f);
+  });
+
+  const tableByName = new Map<string, EventTable>();
+  currentTables.forEach((t) => {
+    tableByName.set(t.name.trim().toLowerCase(), t);
+  });
+
+  const newFamilies: FamilyGroup[] = [];
+  const newTables: EventTable[] = [];
+  const newInvitations: InvitationRecord[] = [];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+
+    let familyGroupId: string | null = null;
+    const cleanFamilyName = item.familyName.trim();
+    if (cleanFamilyName) {
+      const famKey = cleanFamilyName.toLowerCase();
+      let fam = familyByName.get(famKey);
+      if (!fam) {
+        fam = {
+          id: `fam-${baseTs}-${idx}`,
+          name: cleanFamilyName,
+          createdAt: nowIso,
+        };
+        familyByName.set(famKey, fam);
+        newFamilies.push(fam);
+      }
+      familyGroupId = fam.id;
+    }
+
+    let tableId: string | null = null;
+    const cleanTableName = item.tableName.trim();
+    if (cleanTableName) {
+      const tblKey = cleanTableName.toLowerCase();
+      let tbl = tableByName.get(tblKey);
+      if (!tbl) {
+        tbl = {
+          id: `tbl-${baseTs}-${idx}`,
+          name: cleanTableName,
+          capacity: 8,
+          notes: 'Creada al importar CSV',
+          createdAt: nowIso,
+        };
+        tableByName.set(tblKey, tbl);
+        newTables.push(tbl);
+      }
+      tableId = tbl.id;
+    }
+
+    const members: InvitationMember[] = item.members.map((m, mIdx) => ({
+      id: `m-${baseTs}-${idx}-${mIdx}`,
+      name: m.name.trim(),
+      status: 'pending',
+      role: m.role,
+      ...(m.phone?.trim() ? { phone: m.phone.trim() } : {}),
+    }));
+
+    const inv: InvitationRecord = {
+      id: `inv-${baseTs}-${idx}`,
+      token: item.token.trim() || generateInvitationToken(item.displayTitle),
+      displayTitle: item.displayTitle.trim(),
+      familyGroupId,
+      members,
+      maxPlusOnes: item.maxPlusOnes,
+      selectedPlusOnesCount: 0,
+      plusOneNames: [],
+      companionPhones: [],
+      notes: '',
+      phone: item.phone.trim() || members[0]?.phone || '',
+      tableId,
+      eventScope: item.eventScope,
+      audienceType: item.audienceType,
+      respondedAt: null,
+      createdAt: nowIso,
+    };
+
+    newInvitations.push(inv);
+  }
+
+  if (db) {
+    for (const fam of newFamilies) {
+      await setDoc(doc(db, 'families', fam.id), stripUndefined(fam));
+    }
+    for (const tbl of newTables) {
+      await setDoc(doc(db, 'tables', tbl.id), stripUndefined(tbl));
+    }
+    for (const inv of newInvitations) {
+      await setDoc(doc(db, 'invitations', inv.id), stripUndefined(inv));
+    }
+  }
+
+  localStorage.setItem(
+    LS_FAMILIES_KEY,
+    JSON.stringify([...currentFamilies, ...newFamilies])
+  );
+  localStorage.setItem(
+    LS_TABLES_KEY,
+    JSON.stringify([...currentTables, ...newTables])
+  );
+  localStorage.setItem(
+    LS_INVITATIONS_KEY,
+    JSON.stringify([...currentInvitations, ...newInvitations])
+  );
+  notifyLocalChange();
+
+  return {
+    importedInvitations: newInvitations.length,
+    createdFamilies: newFamilies.length,
+    createdTables: newTables.length,
+  };
+}
+
 /**
  * Empties guest-related records (invitations, family groups, alerts, and optionally tables)
  * across Firestore and localStorage without touching global settings/PIN.

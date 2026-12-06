@@ -34,6 +34,9 @@ import {
   ShieldCheck,
   CheckCheck,
   MapPin,
+  Download,
+  Upload,
+  FileText,
 } from 'lucide-react';
 import {
   AdminDevice,
@@ -50,6 +53,7 @@ import {
   RsvpAlertRecord,
   assignInvitationToTable,
   buildInvitationGreetingMessage,
+  bulkImportInvitationsFromCsv,
   calculateTableOccupancy,
   clearGuestDatabase,
   deleteAlertRecord,
@@ -75,6 +79,11 @@ import {
   upsertTable,
   verifyDashboardPin,
 } from '../services/invitationService';
+import {
+  CsvParseSummary,
+  buildGuestCsvTemplate,
+  parseGuestCsvFile,
+} from '../utils/guestCsvImporter';
 import {
   getFirebaseCredentials,
   isFirebaseConnected,
@@ -224,6 +233,12 @@ export const DashboardPage: React.FC = () => {
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [clearTablesToo, setClearTablesToo] = useState(false);
   const [clearingDb, setClearingDb] = useState(false);
+
+  // ==================== IMPORTAR LISTA DESDE CSV ====================
+  const [showCsvImportModal, setShowCsvImportModal] = useState(false);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [csvSummary, setCsvSummary] = useState<CsvParseSummary | null>(null);
+  const [importingCsv, setImportingCsv] = useState(false);
 
   const existingCreds = getFirebaseCredentials();
   const [fbApiKey, setFbApiKey] = useState(existingCreds?.apiKey ?? '');
@@ -979,6 +994,87 @@ export const DashboardPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  // ==================== PLANTILLA E IMPORTACIÓN MASIVA CSV ====================
+  const handleDownloadCsvTemplate = () => {
+    const csvContent = buildGuestCsvTemplate();
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'plantilla_invitados_christopher.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleOpenCsvImportModal = () => {
+    setCsvFileName('');
+    setCsvSummary(null);
+    setShowCsvImportModal(true);
+  };
+
+  const handleCsvFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCsvFileName(file.name);
+    const rawText = await file.text();
+    const parsed = parseGuestCsvFile(rawText, {
+      existingFamilies: families,
+      existingTables: tables,
+      existingInvitations: invitations,
+    });
+    setCsvSummary(parsed);
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (!csvSummary || csvSummary.validRows.length === 0) return;
+    setImportingCsv(true);
+    try {
+      const result = await bulkImportInvitationsFromCsv(
+        csvSummary.validRows.map((r) => ({
+          displayTitle: r.displayTitle,
+          audienceType: r.audienceType,
+          eventScope: r.eventScope,
+          members: r.members,
+          maxPlusOnes: r.maxPlusOnes,
+          phone: r.phone,
+          familyName: r.familyName,
+          tableName: r.tableName,
+          token: r.token,
+        }))
+      );
+
+      const extras: string[] = [];
+      if (result.createdFamilies > 0) {
+        extras.push(`${result.createdFamilies} familia(s)`);
+      }
+      if (result.createdTables > 0) {
+        extras.push(`${result.createdTables} mesa(s)`);
+      }
+      const extraText =
+        extras.length > 0 ? ` y se crearon ${extras.join(' y ')}` : '';
+
+      setDbResetBanner(
+        `✓ Se importaron ${result.importedInvitations} invitaciones desde "${csvFileName}"${extraText}.`
+      );
+      setShowCsvImportModal(false);
+      setCsvSummary(null);
+      setCsvFileName('');
+    } catch (err) {
+      alert(
+        'Error al importar la lista CSV: ' +
+          (err instanceof Error ? err.message : String(err))
+      );
+    } finally {
+      setImportingCsv(false);
+    }
+  };
+
   // ==================== ASIGNACIÓN RÁPIDA DE MESA CON VALIDACIÓN DE CUPO ====================
   const handleQuickAssignTable = async (
     invitationId: string,
@@ -1582,6 +1678,28 @@ export const DashboardPage: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {/* Botón Descargar Plantilla CSV */}
+              <button
+                type="button"
+                className="btn-template-csv"
+                onClick={handleDownloadCsvTemplate}
+                title="Descargar archivo CSV de plantilla con ejemplos listos"
+              >
+                <Download size={15} />
+                <span>Plantilla CSV</span>
+              </button>
+
+              {/* Botón Cargar Lista CSV */}
+              <button
+                type="button"
+                className="btn-import-csv"
+                onClick={handleOpenCsvImportModal}
+                title="Importar invitados masivamente desde un archivo CSV"
+              >
+                <Upload size={15} />
+                <span>Cargar Lista CSV</span>
+              </button>
+
               {/* Botón Exportar CSV */}
               <button
                 type="button"
@@ -3514,6 +3632,15 @@ export const DashboardPage: React.FC = () => {
           <section className="dashboard-panel">
             <div className="panel-header-with-filter">
               <h2>Invitaciones Generadas</h2>
+              <button
+                type="button"
+                className="btn-import-csv"
+                onClick={handleOpenCsvImportModal}
+                title="Importar invitados desde un archivo CSV"
+              >
+                <Upload size={14} />
+                <span>Cargar Lista CSV</span>
+              </button>
             </div>
 
             <div className="invitations-cards-list">
@@ -3999,6 +4126,264 @@ export const DashboardPage: React.FC = () => {
             <X size={15} />
           </button>
         </aside>
+      )}
+
+      {/* Modal: Cargar Lista de Invitados desde CSV */}
+      {showCsvImportModal && (
+        <div
+          className="csv-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="csv-modal-title"
+          onClick={() => !importingCsv && setShowCsvImportModal(false)}
+        >
+          <div
+            className="csv-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="csv-modal-header">
+              <div>
+                <h2 id="csv-modal-title">
+                  <FileSpreadsheet size={20} /> Cargar Lista de Invitados (CSV)
+                </h2>
+                <p>
+                  Sube tu archivo CSV siguiendo el formato de la plantilla para crear todas las invitaciones, familias y mesas en segundos.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-card-small"
+                onClick={() => !importingCsv && setShowCsvImportModal(false)}
+                title="Cerrar ventana"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="csv-modal-body">
+              {/* Guía rápida + descarga de plantilla */}
+              <div className="csv-guide-box">
+                <div className="csv-guide-top">
+                  <div>
+                    <strong>Diseño de columnas de la plantilla:</strong>
+                    <p>
+                      <code>titulo_invitacion</code>, <code>categoria</code> (<code>ninos_y_adulto</code> / <code>solo_adultos</code>), <code>evento</code> (<code>almuerzo_y_cumple</code> / <code>solo_cumple</code>), <code>ninos</code>, <code>adultos</code>, <code>acompanantes_extra</code> (0–3), <code>telefono</code>, <code>familia</code>, <code>mesa</code>, <code>token</code>.
+                    </p>
+                    <small>
+                      💡 Para varios nombres o teléfonos en una sola celda (ej. 2 niños o pareja), sepáralos con <code>|</code>.
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-template-csv"
+                    onClick={handleDownloadCsvTemplate}
+                  >
+                    <Download size={14} />
+                    <span>Descargar Plantilla CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Selector de archivo CSV */}
+              <label className="csv-upload-dropzone">
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFileSelected}
+                  disabled={importingCsv}
+                />
+                <Upload size={22} />
+                <div>
+                  <strong>
+                    {csvFileName
+                      ? `Archivo seleccionado: ${csvFileName}`
+                      : 'Haz clic aquí para seleccionar tu archivo .csv'}
+                  </strong>
+                  <span>
+                    Compatible con Excel (CSV delimitado por comas o punto y coma) y Google Sheets.
+                  </span>
+                </div>
+              </label>
+
+              {/* Error general de encabezados / archivo */}
+              {csvSummary?.fileError && (
+                <div className="csv-row-error" style={{ padding: '12px 14px', borderRadius: '12px' }}>
+                  <AlertTriangle size={16} />
+                  <span>{csvSummary.fileError}</span>
+                </div>
+              )}
+
+              {/* Resumen y vista previa fila por fila */}
+              {csvSummary && !csvSummary.fileError && (
+                <>
+                  <div className="csv-summary-pills">
+                    <span className="guest-kpi-pill is-attending">
+                      <CheckCircle2 size={14} />
+                      <span>Invitaciones válidas:</span>{' '}
+                      <strong>{csvSummary.validRows.length}</strong>
+                    </span>
+                    <span className="guest-kpi-pill is-tabled">
+                      <Users size={14} />
+                      <span>Personas totales:</span>{' '}
+                      <strong>{csvSummary.totalPeopleCount}</strong>
+                    </span>
+                    {csvSummary.invalidRows.length > 0 && (
+                      <span className="guest-kpi-pill is-declined">
+                        <XCircle size={14} />
+                        <span>Filas con error (se omitirán):</span>{' '}
+                        <strong>{csvSummary.invalidRows.length}</strong>
+                      </span>
+                    )}
+                    {csvSummary.newFamilies.length > 0 && (
+                      <span className="guest-kpi-pill is-pending">
+                        <span>Familias nuevas a crear:</span>{' '}
+                        <strong>{csvSummary.newFamilies.join(', ')}</strong>
+                      </span>
+                    )}
+                    {csvSummary.newTables.length > 0 && (
+                      <span className="guest-kpi-pill is-pending">
+                        <span>Mesas nuevas (cap. 8):</span>{' '}
+                        <strong>{csvSummary.newTables.join(', ')}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="csv-preview-table-wrap">
+                    <table className="guests-table">
+                      <thead>
+                        <tr>
+                          <th>Línea</th>
+                          <th>Invitación / Categoría / Evento</th>
+                          <th>Integrantes y +Extra</th>
+                          <th>Teléfono / Familia / Mesa / Token</th>
+                          <th>Validación</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {csvSummary.rows.map((row) => {
+                          const hasErr = row.errors.length > 0;
+                          return (
+                            <tr
+                              key={`${row.rowNumber}-${row.token}`}
+                              className={hasErr ? 'csv-tr-error' : ''}
+                            >
+                              <td>#{row.rowNumber}</td>
+                              <td>
+                                <div className="guest-name-cell">
+                                  <span className="guest-primary-name">
+                                    {row.displayTitle || '(Sin título)'}
+                                  </span>
+                                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '3px' }}>
+                                    <span
+                                      className={`audience-badge ${
+                                        row.audienceType === 'kids_with_adult'
+                                          ? 'is-kids'
+                                          : 'is-adults'
+                                      }`}
+                                    >
+                                      {row.audienceType === 'kids_with_adult'
+                                        ? '🧒 Niño(s) + Adulto'
+                                        : '👤 Solo Adultos'}
+                                    </span>
+                                    <span className={`scope-badge is-${row.eventScope}`}>
+                                      {row.eventScope === 'party_only'
+                                        ? '🎂 Solo Cumple'
+                                        : '🕊️ Bautizo + Cumple'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                  {row.members.map((m, idx) => (
+                                    <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                      <span>{m.name}</span>
+                                      <span
+                                        className={`member-role-pill ${
+                                          m.role === 'child' ? 'is-child' : 'is-adult'
+                                        }`}
+                                      >
+                                        {m.role === 'child' ? 'Niño/a' : 'Adulto'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {row.maxPlusOnes > 0 && (
+                                    <small style={{ color: '#7a5513', fontWeight: 700 }}>
+                                      +{row.maxPlusOnes} acompañante(s)
+                                    </small>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '0.76rem' }}>
+                                  {row.phone && <span>📱 {row.phone}</span>}
+                                  {row.familyName && <span>👨‍👩‍👧 {row.familyName}</span>}
+                                  {row.tableName && <span>🪑 {row.tableName}</span>}
+                                  {row.token && (
+                                    <code className="badge-token" style={{ alignSelf: 'flex-start' }}>
+                                      ?t={row.token}
+                                    </code>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                {hasErr ? (
+                                  <div className="csv-row-error">
+                                    {row.errors.map((err, i) => (
+                                      <div key={i}>✕ {err}</div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="csv-row-ok">✓ Listo</span>
+                                    {row.warnings.map((w, i) => (
+                                      <div key={i} className="csv-row-warning">
+                                        ⚠ {w}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="csv-modal-footer">
+              <button
+                type="button"
+                className="btn-secondary-journey"
+                onClick={() => setShowCsvImportModal(false)}
+                disabled={importingCsv}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-start-journey"
+                onClick={handleConfirmCsvImport}
+                disabled={
+                  importingCsv ||
+                  !csvSummary ||
+                  Boolean(csvSummary.fileError) ||
+                  csvSummary.validRows.length === 0
+                }
+              >
+                <FileText size={16} />
+                <span>
+                  {importingCsv
+                    ? 'Importando...'
+                    : `Importar ${csvSummary?.validRows.length ?? 0} Invitaciones`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
