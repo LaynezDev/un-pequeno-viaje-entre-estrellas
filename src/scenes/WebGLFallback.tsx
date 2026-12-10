@@ -2,7 +2,7 @@ import React from 'react';
 import { invitationConfig } from '../config/invitationConfig';
 import {
   GlobalInvitationSettings,
-  resolveEventLocations,
+  resolveEventDetails,
 } from '../services/invitationService';
 
 interface WebGLFallbackProps {
@@ -13,7 +13,7 @@ interface WebGLFallbackProps {
  * Functional visual fallback if the device/browser does not support WebGL
  */
 export const WebGLFallback: React.FC<WebGLFallbackProps> = ({ settings }) => {
-  const locations = resolveEventLocations(settings);
+  const eventInfo = resolveEventDetails(settings);
 
   return (
     <div className="webgl-fallback">
@@ -24,16 +24,19 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({ settings }) => {
         <p className="fallback-quote">“{invitationConfig.openingQuote}”</p>
         <hr />
         <p>
-          <strong>Fecha:</strong> {invitationConfig.eventDetails.date}
+          <strong>Fecha:</strong> {eventInfo.eventDate}
         </p>
         <p>
-          <strong>Bautizo:</strong> {invitationConfig.eventDetails.baptismTime} —{' '}
-          {locations.baptismPlace} ({locations.baptismAddress})
+          <strong>Misa de Bautizo:</strong> {eventInfo.massTime} —{' '}
+          {eventInfo.massPlace} ({eventInfo.massAddress})
         </p>
         <p>
-          <strong>Celebración:</strong>{' '}
-          {invitationConfig.eventDetails.receptionTime} —{' '}
-          {locations.receptionPlace} ({locations.receptionAddress})
+          <strong>Almuerzo de Bautizo:</strong> {eventInfo.lunchTime} —{' '}
+          {eventInfo.lunchPlace} ({eventInfo.lunchAddress})
+        </p>
+        <p>
+          <strong>Celebración de Cumpleaños:</strong> {eventInfo.partyTime} —{' '}
+          {eventInfo.partyPlace} ({eventInfo.partyAddress})
         </p>
       </div>
     </div>

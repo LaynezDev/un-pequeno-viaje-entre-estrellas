@@ -35,10 +35,15 @@ export interface InvitationConfig {
   closingQuote: string;
   eventDetails: {
     date: string;
+    massTime: string;
     baptismTime: string;
     baptismPlace: string;
     baptismAddress: string;
     baptismMapsUrl: string;
+    lunchTime: string;
+    lunchPlace: string;
+    lunchAddress: string;
+    lunchMapsUrl: string;
     receptionTime: string;
     receptionPlace: string;
     receptionAddress: string;
@@ -68,8 +73,10 @@ export const invitationConfig: InvitationConfig = {
   closingQuote:
     'Las cosas más importantes se celebran con quienes hacen especial nuestro pequeño universo.',
   eventDetails: {
-    date: 'Sábado, 28 de Noviembre de 2026',
-    baptismTime: '11:30 AM',
+    date:
+      envVars.VITE_EVENT_DATE?.trim() || 'Sábado, 28 de Noviembre de 2026',
+    massTime: envVars.VITE_MASS_TIME?.trim() || '10:30 AM',
+    baptismTime: envVars.VITE_LUNCH_TIME?.trim() || '11:30 AM',
     baptismPlace:
       envVars.VITE_BAPTISM_PLACE?.trim() ||
       'Parroquia Nuestra Señora de las Estrellas',
@@ -79,7 +86,20 @@ export const invitationConfig: InvitationConfig = {
     baptismMapsUrl:
       envVars.VITE_BAPTISM_MAPS_URL?.trim() ||
       'https://maps.google.com/?q=Parroquia',
-    receptionTime: '2:30 PM',
+    lunchTime: envVars.VITE_LUNCH_TIME?.trim() || '11:30 AM',
+    lunchPlace:
+      envVars.VITE_LUNCH_PLACE?.trim() ||
+      envVars.VITE_EVENT_PLACE?.trim() ||
+      'Jardín El Pequeño Principito',
+    lunchAddress:
+      envVars.VITE_LUNCH_ADDRESS?.trim() ||
+      envVars.VITE_EVENT_ADDRESS?.trim() ||
+      'Camino Real a las Estrellas 88, Salón Astral',
+    lunchMapsUrl:
+      envVars.VITE_LUNCH_MAPS_URL?.trim() ||
+      envVars.VITE_EVENT_MAPS_URL?.trim() ||
+      'https://maps.google.com/?q=Jardin+Eventos',
+    receptionTime: envVars.VITE_PARTY_TIME?.trim() || '2:30 PM',
     receptionPlace:
       envVars.VITE_EVENT_PLACE?.trim() || 'Jardín El Pequeño Principito',
     receptionAddress:

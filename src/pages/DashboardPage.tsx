@@ -33,10 +33,12 @@ import {
   Volume2,
   ShieldCheck,
   CheckCheck,
-  MapPin,
   Download,
   Upload,
   FileText,
+  Church,
+  Utensils,
+  PartyPopper,
 } from 'lucide-react';
 import {
   AdminDevice,
@@ -60,6 +62,7 @@ import {
   deleteFamilyGroup,
   deleteInvitationRecord,
   deleteTable,
+  formatDeadlineLabel,
   generateInvitationToken,
   getLocalDeviceId,
   initializeFirestoreSettings,
@@ -67,7 +70,7 @@ import {
   markAlertAsRead,
   markAllAlertsAsRead,
   registerAdminDevice,
-  resolveEventLocations,
+  resolveEventDetails,
   runOneTimeGuestDbResetIfNeeded,
   subscribeToAlerts,
   subscribeToDashboardData,
@@ -210,6 +213,38 @@ export const DashboardPage: React.FC = () => {
   // ==================== SETTINGS & FIREBASE ====================
   const [deadlineInput, setDeadlineInput] = useState('');
   const [newPinInput, setNewPinInput] = useState('');
+  const [eventDateInput, setEventDateInput] = useState(
+    invitationConfig.eventDetails.date
+  );
+  const [massTimeInput, setMassTimeInput] = useState(
+    invitationConfig.eventDetails.massTime
+  );
+  const [massPlaceInput, setMassPlaceInput] = useState(
+    invitationConfig.eventDetails.baptismPlace
+  );
+  const [massAddressInput, setMassAddressInput] = useState(
+    invitationConfig.eventDetails.baptismAddress
+  );
+  const [massMapsUrlInput, setMassMapsUrlInput] = useState(
+    invitationConfig.eventDetails.baptismMapsUrl
+  );
+  const [lunchTimeInput, setLunchTimeInput] = useState(
+    invitationConfig.eventDetails.lunchTime
+  );
+  const [sameLocationForLunchInput, setSameLocationForLunchInput] =
+    useState(true);
+  const [lunchPlaceInput, setLunchPlaceInput] = useState(
+    invitationConfig.eventDetails.lunchPlace
+  );
+  const [lunchAddressInput, setLunchAddressInput] = useState(
+    invitationConfig.eventDetails.lunchAddress
+  );
+  const [lunchMapsUrlInput, setLunchMapsUrlInput] = useState(
+    invitationConfig.eventDetails.lunchMapsUrl
+  );
+  const [partyTimeInput, setPartyTimeInput] = useState(
+    invitationConfig.eventDetails.receptionTime
+  );
   const [eventPlaceInput, setEventPlaceInput] = useState(
     invitationConfig.eventDetails.receptionPlace
   );
@@ -218,17 +253,6 @@ export const DashboardPage: React.FC = () => {
   );
   const [eventMapsUrlInput, setEventMapsUrlInput] = useState(
     invitationConfig.eventDetails.receptionMapsUrl
-  );
-  const [sameLocationForBaptismInput, setSameLocationForBaptismInput] =
-    useState(false);
-  const [baptismPlaceInput, setBaptismPlaceInput] = useState(
-    invitationConfig.eventDetails.baptismPlace
-  );
-  const [baptismAddressInput, setBaptismAddressInput] = useState(
-    invitationConfig.eventDetails.baptismAddress
-  );
-  const [baptismMapsUrlInput, setBaptismMapsUrlInput] = useState(
-    invitationConfig.eventDetails.baptismMapsUrl
   );
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [clearTablesToo, setClearTablesToo] = useState(false);
@@ -281,31 +305,27 @@ export const DashboardPage: React.FC = () => {
       setSettings(data.settings);
       setDeadlineInput(data.settings.rsvpDeadline);
       setNewPinInput(data.settings.dashboardPin);
-      setEventPlaceInput(
-        data.settings.eventPlace ?? invitationConfig.eventDetails.receptionPlace
+      const resolved = resolveEventDetails(data.settings);
+      setEventDateInput(resolved.eventDate);
+      setMassTimeInput(resolved.massTime);
+      setMassPlaceInput(resolved.massPlace);
+      setMassAddressInput(resolved.massAddress);
+      setMassMapsUrlInput(resolved.massMapsUrl);
+      setLunchTimeInput(resolved.lunchTime);
+      setSameLocationForLunchInput(
+        Boolean(
+          data.settings.sameLocationForLunch ??
+            data.settings.sameLocationForBaptism ??
+            true
+        )
       );
-      setEventAddressInput(
-        data.settings.eventAddress ??
-          invitationConfig.eventDetails.receptionAddress
-      );
-      setEventMapsUrlInput(
-        data.settings.eventMapsUrl ??
-          invitationConfig.eventDetails.receptionMapsUrl
-      );
-      setSameLocationForBaptismInput(
-        Boolean(data.settings.sameLocationForBaptism)
-      );
-      setBaptismPlaceInput(
-        data.settings.baptismPlace ?? invitationConfig.eventDetails.baptismPlace
-      );
-      setBaptismAddressInput(
-        data.settings.baptismAddress ??
-          invitationConfig.eventDetails.baptismAddress
-      );
-      setBaptismMapsUrlInput(
-        data.settings.baptismMapsUrl ??
-          invitationConfig.eventDetails.baptismMapsUrl
-      );
+      setLunchPlaceInput(resolved.lunchPlace);
+      setLunchAddressInput(resolved.lunchAddress);
+      setLunchMapsUrlInput(resolved.lunchMapsUrl);
+      setPartyTimeInput(resolved.partyTime);
+      setEventPlaceInput(resolved.partyPlace);
+      setEventAddressInput(resolved.partyAddress);
+      setEventMapsUrlInput(resolved.partyMapsUrl);
       if (data.settings.adminPhoneDad !== undefined) {
         setAdminPhoneDad(data.settings.adminPhoneDad);
       }
@@ -318,6 +338,8 @@ export const DashboardPage: React.FC = () => {
     });
     return () => unsub();
   }, [unlocked]);
+
+  const eventInfo = useMemo(() => resolveEventDetails(settings), [settings]);
 
   // Real-time listener for RSVP alerts from Firestore / local storage
   useEffect(() => {
@@ -893,12 +915,11 @@ export const DashboardPage: React.FC = () => {
   const handleShareWhatsApp = (inv: InvitationRecord, personPhone?: string) => {
     const url = buildInvitationUrl(inv.token);
     const greeting = buildInvitationGreetingMessage(inv);
-    const locations = resolveEventLocations(settings);
     const isPartyOnly = inv.eventScope === 'party_only';
     const scheduleText = isPartyOnly
-      ? `🎂 *Cumpleaños:* ${invitationConfig.eventDetails.receptionTime}\n📍 *Lugar:* ${locations.receptionPlace}\n🗺️ ${locations.receptionAddress}`
-      : `🕊️ *Bautizo y Almuerzo:* ${invitationConfig.eventDetails.baptismTime} (${locations.baptismPlace} — ${locations.baptismAddress})\n🎂 *Fiesta de Cumpleaños:* ${invitationConfig.eventDetails.receptionTime} (${locations.receptionPlace} — ${locations.receptionAddress})`;
-    const text = `${greeting}\n\n📅 *Fecha:* ${invitationConfig.eventDetails.date}\n${scheduleText}\n\nConfirma tu asistencia aquí 👉 ${url}`;
+      ? `🎂 *Cumpleaños:* ${eventInfo.partyTime}\n📍 *Lugar:* ${eventInfo.partyPlace}\n🗺️ ${eventInfo.partyAddress}`
+      : `⛪ *Misa de Bautizo:* ${eventInfo.massTime} (${eventInfo.massPlace} — ${eventInfo.massAddress})\n🍽️ *Almuerzo de Bautizo:* ${eventInfo.lunchTime} (${eventInfo.lunchPlace} — ${eventInfo.lunchAddress})\n🎂 *Fiesta de Cumpleaños:* ${eventInfo.partyTime} (${eventInfo.partyPlace} — ${eventInfo.partyAddress})`;
+    const text = `${greeting}\n\n📅 *Fecha:* ${eventInfo.eventDate}\n${scheduleText}\n\nConfirma tu asistencia aquí 👉 ${url}`;
     const phoneToUse = personPhone || inv.phone;
     const cleanPhone = cleanPhoneNumber(phoneToUse);
 
@@ -939,8 +960,8 @@ export const DashboardPage: React.FC = () => {
         ? 'Solo Cumpleaños'
         : 'Bautizo + Cumpleaños';
       const timeLabel = isPartyOnly
-        ? '2:30 PM'
-        : '11:30 AM (Bautizo) / 2:30 PM (Cumpleaños)';
+        ? eventInfo.partyTime
+        : `Misa ${eventInfo.massTime} / Almuerzo ${eventInfo.lunchTime} / Cumpleaños ${eventInfo.partyTime}`;
       const audienceLabel =
         g.audienceType === 'kids_with_adult'
           ? 'Niño(s) + Adulto'
@@ -1345,25 +1366,49 @@ export const DashboardPage: React.FC = () => {
   // ==================== SETTINGS & CREDENCIALES ====================
   const handleSaveGlobalSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedPartyPlace =
+      eventPlaceInput.trim() || invitationConfig.eventDetails.receptionPlace;
+    const resolvedPartyAddress =
+      eventAddressInput.trim() ||
+      invitationConfig.eventDetails.receptionAddress;
+    const resolvedMassPlace =
+      massPlaceInput.trim() || invitationConfig.eventDetails.baptismPlace;
+    const resolvedMassAddress =
+      massAddressInput.trim() || invitationConfig.eventDetails.baptismAddress;
+
     await updateGlobalSettings({
+      eventDate: eventDateInput.trim() || invitationConfig.eventDetails.date,
       rsvpDeadline: deadlineInput,
       dashboardPin: newPinInput.trim() || '2026',
-      eventPlace:
-        eventPlaceInput.trim() || invitationConfig.eventDetails.receptionPlace,
-      eventAddress:
-        eventAddressInput.trim() ||
-        invitationConfig.eventDetails.receptionAddress,
+      massTime:
+        massTimeInput.trim() || invitationConfig.eventDetails.massTime,
+      massPlace: resolvedMassPlace,
+      massAddress: resolvedMassAddress,
+      massMapsUrl: massMapsUrlInput.trim(),
+      lunchTime:
+        lunchTimeInput.trim() || invitationConfig.eventDetails.lunchTime,
+      sameLocationForLunch: sameLocationForLunchInput,
+      lunchPlace: sameLocationForLunchInput
+        ? resolvedPartyPlace
+        : lunchPlaceInput.trim() || resolvedPartyPlace,
+      lunchAddress: sameLocationForLunchInput
+        ? resolvedPartyAddress
+        : lunchAddressInput.trim() || resolvedPartyAddress,
+      lunchMapsUrl: sameLocationForLunchInput
+        ? eventMapsUrlInput.trim()
+        : lunchMapsUrlInput.trim(),
+      partyTime:
+        partyTimeInput.trim() || invitationConfig.eventDetails.receptionTime,
+      eventPlace: resolvedPartyPlace,
+      eventAddress: resolvedPartyAddress,
       eventMapsUrl: eventMapsUrlInput.trim(),
-      sameLocationForBaptism: sameLocationForBaptismInput,
-      baptismPlace:
-        baptismPlaceInput.trim() || invitationConfig.eventDetails.baptismPlace,
-      baptismAddress:
-        baptismAddressInput.trim() ||
-        invitationConfig.eventDetails.baptismAddress,
-      baptismMapsUrl: baptismMapsUrlInput.trim(),
+      sameLocationForBaptism: sameLocationForLunchInput,
+      baptismPlace: resolvedMassPlace,
+      baptismAddress: resolvedMassAddress,
+      baptismMapsUrl: massMapsUrlInput.trim(),
     });
     setSettingsSavedMsg(
-      'Parámetros y dirección del evento guardados en la base de datos.'
+      'Fecha, horarios, lugares, fecha límite y PIN guardados en la base de datos.'
     );
     setTimeout(() => setSettingsSavedMsg(''), 3500);
   };
@@ -1579,12 +1624,12 @@ export const DashboardPage: React.FC = () => {
           </small>
         </div>
         <div className="stat-card is-scope-full">
-          <span>🕊️ Bautizo y Almuerzo (11:30 AM)</span>
+          <span>🕊️ Bautizo y Almuerzo ({eventInfo.massTime} / {eventInfo.lunchTime})</span>
           <strong>{stats.fullScopeAttending}</strong>
-          <small>Confirmados para el almuerzo</small>
+          <small>Confirmados para misa y almuerzo</small>
         </div>
         <div className="stat-card is-attending">
-          <span>🎂 Fiesta Cumpleaños (2:30 PM)</span>
+          <span>🎂 Fiesta Cumpleaños ({eventInfo.partyTime})</span>
           <strong>{stats.attendingTotal}</strong>
           <small>
             {stats.fullScopeAttending} del almuerzo + {stats.partyOnlyScopeAttending} solo cumpleaños
@@ -1598,7 +1643,7 @@ export const DashboardPage: React.FC = () => {
         <div className="stat-card is-pending">
           <span>Pendientes</span>
           <strong>{stats.pendingMembers}</strong>
-          <small>Límite: {settings.rsvpDeadline.replace('T', ' ')}</small>
+          <small>Última act.: {formatDeadlineLabel(settings.rsvpDeadline)}</small>
         </div>
       </section>
 
@@ -1836,8 +1881,12 @@ export const DashboardPage: React.FC = () => {
                 }
               >
                 <option value="ALL">Todos los eventos</option>
-                <option value="full">🕊️ Bautizo + Cumpleaños (11:30 AM)</option>
-                <option value="party_only">🎂 Solo Cumpleaños (2:30 PM)</option>
+                <option value="full">
+                  🕊️ Misa ({eventInfo.massTime}) + Almuerzo ({eventInfo.lunchTime}) + Cumple ({eventInfo.partyTime})
+                </option>
+                <option value="party_only">
+                  🎂 Solo Cumpleaños ({eventInfo.partyTime})
+                </option>
               </select>
 
               <select
@@ -1912,16 +1961,16 @@ export const DashboardPage: React.FC = () => {
                               {guest.eventScope === 'party_only' ? (
                                 <span
                                   className="scope-tag is-party"
-                                  title="Invitado a la Celebración de Cumpleaños a las 2:30 PM"
+                                  title={`Invitado a la Celebración de Cumpleaños a las ${eventInfo.partyTime}`}
                                 >
-                                  🎂 Cumpleaños (2:30 PM)
+                                  🎂 Cumpleaños ({eventInfo.partyTime})
                                 </span>
                               ) : (
                                 <span
                                   className="scope-tag is-full"
-                                  title="Invitado al Almuerzo de Bautizo (11:30 AM) y Fiesta de Cumpleaños"
+                                  title={`Misa (${eventInfo.massTime}), Almuerzo (${eventInfo.lunchTime}) y Cumpleaños (${eventInfo.partyTime})`}
                                 >
-                                  🕊️ Bautizo (11:30 AM) + Cumple
+                                  🕊️ Misa {eventInfo.massTime} • Almuerzo {eventInfo.lunchTime} + Cumple
                                 </span>
                               )}
                               <span
@@ -3360,9 +3409,9 @@ export const DashboardPage: React.FC = () => {
                       onChange={() => setInvEventScope('full')}
                     />
                     <div>
-                      <strong>🕊️ Almuerzo de Bautizo + Fiesta de Cumpleaños</strong>
+                      <strong>🕊️ Misa y Almuerzo de Bautizo + Fiesta de Cumpleaños</strong>
                       <p>
-                        Inicia a las 11:30 AM con el bautizo/almuerzo y continúa con el cumpleaños a las 2:30 PM.
+                        Misa a las {eventInfo.massTime}, almuerzo a las {eventInfo.lunchTime} y continúa con el cumpleaños a las {eventInfo.partyTime}.
                       </p>
                     </div>
                   </label>
@@ -3381,7 +3430,7 @@ export const DashboardPage: React.FC = () => {
                     <div>
                       <strong>🎂 Solo Fiesta de Cumpleaños</strong>
                       <p>
-                        Inicia a las 2:30 PM. Oculta el bautizo y almuerzo de las 11:30 AM en la tarjeta del invitado.
+                        Inicia a las {eventInfo.partyTime}. Oculta la misa ({eventInfo.massTime}) y el almuerzo ({eventInfo.lunchTime}) en la tarjeta del invitado.
                       </p>
                     </div>
                   </label>
@@ -3885,56 +3934,130 @@ export const DashboardPage: React.FC = () => {
       {activeTab === 'settings' && (
         <div className="dashboard-content-columns">
           <section className="dashboard-panel">
-            <h2>Parámetros Variables (Fecha Límite y PIN)</h2>
+            <h2>Configuración del Evento, Horarios, Lugares y PIN</h2>
             <form onSubmit={handleSaveGlobalSettings} className="dashboard-form">
               <div className="form-group">
                 <label>
-                  <Calendar size={15} /> Fecha y hora límite para modificar invitaciones
-                </label>
-                <input
-                  type="datetime-local"
-                  value={deadlineInput}
-                  onChange={(e) => setDeadlineInput(e.target.value)}
-                  required
-                />
-                <small>
-                  Los invitados podrán entrar a su token y cambiar su confirmación hasta esta fecha.
-                </small>
-              </div>
-
-              <div className="form-group">
-                <label>
-                  <Lock size={15} /> PIN de acceso a /mi_dashboard (guardado en Firebase)
+                  <Calendar size={15} /> Fecha del evento (visible en la invitación)
                 </label>
                 <input
                   type="text"
-                  value={newPinInput}
-                  onChange={(e) => setNewPinInput(e.target.value)}
+                  placeholder="Ej. Sábado, 28 de Noviembre de 2026"
+                  value={eventDateInput}
+                  onChange={(e) => setEventDateInput(e.target.value)}
                   required
                 />
               </div>
 
-              <div className="settings-subsection-box">
-                <h3>
-                  <MapPin size={16} /> Dirección del Evento (Variable editable)
-                </h3>
-                <p className="panel-helper" style={{ marginBottom: '10px' }}>
-                  Cambia aquí el lugar, dirección y enlace de Google Maps; se actualizará en todas las invitaciones en tiempo real.
-                </p>
-
+              <div className="form-row-2">
                 <div className="form-group">
-                  <label>Lugar del evento / recepción (Cumpleaños 2:30 PM)</label>
+                  <label>
+                    <Clock size={15} /> Fecha y hora límite de última actualización (asistir o no)
+                  </label>
                   <input
-                    type="text"
-                    placeholder="Ej. Jardín El Pequeño Principito"
-                    value={eventPlaceInput}
-                    onChange={(e) => setEventPlaceInput(e.target.value)}
+                    type="datetime-local"
+                    value={deadlineInput}
+                    onChange={(e) => setDeadlineInput(e.target.value)}
                     required
                   />
+                  <small>
+                    Los invitados podrán cambiar si asisten o no hasta esta fecha y hora.
+                  </small>
                 </div>
 
                 <div className="form-group">
-                  <label>Dirección del evento</label>
+                  <label>
+                    <Lock size={15} /> PIN de acceso a /mi_dashboard (guardado en Firebase)
+                  </label>
+                  <input
+                    type="text"
+                    value={newPinInput}
+                    onChange={(e) => setNewPinInput(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              {/* Sección 1: Misa de Bautizo */}
+              <div className="settings-subsection-box">
+                <h3>
+                  <Church size={16} /> Misa de Bautizo (Hora y Lugar editables)
+                </h3>
+                <div className="form-row-2">
+                  <div className="form-group">
+                    <label>Hora de la misa</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. 10:30 AM"
+                      value={massTimeInput}
+                      onChange={(e) => setMassTimeInput(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Lugar / Parroquia de la misa</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Parroquia Nuestra Señora..."
+                      value={massPlaceInput}
+                      onChange={(e) => setMassPlaceInput(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label>Dirección de la misa</label>
+                  <input
+                    type="text"
+                    placeholder="Dirección exacta de la iglesia"
+                    value={massAddressInput}
+                    onChange={(e) => setMassAddressInput(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Enlace de Google Maps de la misa (opcional)</label>
+                  <input
+                    type="url"
+                    placeholder="https://maps.google.com/?q=..."
+                    value={massMapsUrlInput}
+                    onChange={(e) => setMassMapsUrlInput(e.target.value)}
+                  />
+                  <small>
+                    Si se deja vacío, se genera automáticamente desde la dirección escrita arriba.
+                  </small>
+                </div>
+              </div>
+
+              {/* Sección 2: Fiesta de Cumpleaños */}
+              <div className="settings-subsection-box">
+                <h3>
+                  <PartyPopper size={16} /> Fiesta de Cumpleaños (Hora y Lugar editables)
+                </h3>
+                <div className="form-row-2">
+                  <div className="form-group">
+                    <label>Hora del cumpleaños</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. 2:30 PM"
+                      value={partyTimeInput}
+                      onChange={(e) => setPartyTimeInput(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Lugar del cumpleaños / recepción</label>
+                    <input
+                      type="text"
+                      placeholder="Ej. Jardín El Pequeño Principito"
+                      value={eventPlaceInput}
+                      onChange={(e) => setEventPlaceInput(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label>Dirección del cumpleaños</label>
                   <input
                     type="text"
                     placeholder="Ej. 4ta Calle 12-45 Zona 10, Ciudad de Guatemala"
@@ -3943,9 +4066,8 @@ export const DashboardPage: React.FC = () => {
                     required
                   />
                 </div>
-
                 <div className="form-group">
-                  <label>Enlace de Google Maps (opcional)</label>
+                  <label>Enlace de Google Maps del cumpleaños (opcional)</label>
                   <input
                     type="url"
                     placeholder="https://maps.google.com/?q=..."
@@ -3953,50 +4075,67 @@ export const DashboardPage: React.FC = () => {
                     onChange={(e) => setEventMapsUrlInput(e.target.value)}
                   />
                   <small>
-                    Si se deja vacío, se genera automáticamente un enlace de búsqueda en Google Maps usando la dirección escrita arriba.
+                    Si se deja vacío, se genera automáticamente desde la dirección escrita arriba.
                   </small>
+                </div>
+              </div>
+
+              {/* Sección 3: Almuerzo de Bautizo */}
+              <div className="settings-subsection-box">
+                <h3>
+                  <Utensils size={16} /> Almuerzo de Bautizo (Hora y Lugar editables)
+                </h3>
+                <div className="form-group">
+                  <label>Hora del almuerzo</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. 11:30 AM"
+                    value={lunchTimeInput}
+                    onChange={(e) => setLunchTimeInput(e.target.value)}
+                    required
+                  />
                 </div>
 
                 <label className="settings-checkbox-row">
                   <input
                     type="checkbox"
-                    checked={sameLocationForBaptismInput}
+                    checked={sameLocationForLunchInput}
                     onChange={(e) =>
-                      setSameLocationForBaptismInput(e.target.checked)
+                      setSameLocationForLunchInput(e.target.checked)
                     }
                   />
                   <span>
-                    El Almuerzo de Bautizo (11:30 AM) es en la misma dirección
+                    El almuerzo es en el mismo lugar y dirección que el cumpleaños
                   </span>
                 </label>
 
-                {!sameLocationForBaptismInput && (
+                {!sameLocationForLunchInput && (
                   <div className="settings-baptism-subfields">
                     <div className="form-group">
-                      <label>Lugar del Bautizo y Almuerzo (11:30 AM)</label>
+                      <label>Lugar del almuerzo</label>
                       <input
                         type="text"
-                        placeholder="Ej. Parroquia Nuestra Señora de las Estrellas"
-                        value={baptismPlaceInput}
-                        onChange={(e) => setBaptismPlaceInput(e.target.value)}
+                        placeholder="Nombre del restaurante o salón"
+                        value={lunchPlaceInput}
+                        onChange={(e) => setLunchPlaceInput(e.target.value)}
                       />
                     </div>
                     <div className="form-group">
-                      <label>Dirección del Bautizo y Almuerzo</label>
+                      <label>Dirección del almuerzo</label>
                       <input
                         type="text"
-                        placeholder="Dirección de la iglesia o salón"
-                        value={baptismAddressInput}
-                        onChange={(e) => setBaptismAddressInput(e.target.value)}
+                        placeholder="Dirección exacta del almuerzo"
+                        value={lunchAddressInput}
+                        onChange={(e) => setLunchAddressInput(e.target.value)}
                       />
                     </div>
                     <div className="form-group">
-                      <label>Enlace de Google Maps del Bautizo (opcional)</label>
+                      <label>Enlace de Google Maps del almuerzo (opcional)</label>
                       <input
                         type="url"
                         placeholder="https://maps.google.com/?q=..."
-                        value={baptismMapsUrlInput}
-                        onChange={(e) => setBaptismMapsUrlInput(e.target.value)}
+                        value={lunchMapsUrlInput}
+                        onChange={(e) => setLunchMapsUrlInput(e.target.value)}
                       />
                     </div>
                   </div>
@@ -4008,7 +4147,7 @@ export const DashboardPage: React.FC = () => {
               )}
 
               <button type="submit" className="btn-start-journey">
-                Guardar parámetros y dirección en base de datos
+                Guardar configuración del evento en base de datos
               </button>
             </form>
 

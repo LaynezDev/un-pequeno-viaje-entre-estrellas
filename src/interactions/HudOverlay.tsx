@@ -13,6 +13,7 @@ import {
   MapPin,
   Church,
   PartyPopper,
+  Utensils,
   RotateCcw,
   Eye,
   Check,
@@ -33,9 +34,10 @@ import {
   InvitationMember,
   InvitationRecord,
   buildInvitationGreetingMessage,
+  formatDeadlineLabel,
   isKidsInvitation,
   isModificationAllowed,
-  resolveEventLocations,
+  resolveEventDetails,
   submitGuestRsvp,
 } from '../services/invitationService';
 
@@ -121,7 +123,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const canModify = isModificationAllowed(settings.rsvpDeadline);
   const anyMemberAttending = draftMembers.some((m) => m.status === 'attending');
-  const locations = resolveEventLocations(settings);
+  const eventInfo = resolveEventDetails(settings);
   const greetingMessage = buildInvitationGreetingMessage(invitation);
   const kidsMode = isKidsInvitation(invitation);
 
@@ -438,7 +440,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <div className="storybook-card is-finale-intro-card">
             <div className="finale-date-pill">
               <Calendar size={14} />
-              <span>{invitationConfig.eventDetails.date}</span>
+              <span>{eventInfo.eventDate}</span>
             </div>
 
             <p className="storybook-quote">
@@ -497,17 +499,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {/* Staggered Section 1: Date & Scope Pill */}
             <div className="invitation-date-banner stagger-item-1">
               <Calendar size={16} />
-              <strong>{invitationConfig.eventDetails.date}</strong>
+              <strong>{eventInfo.eventDate}</strong>
             </div>
 
             <div className="invitation-scope-pill-wrapper stagger-item-1">
               {invitation.eventScope === 'party_only' ? (
                 <span className="scope-banner-pill is-party">
-                  🎂 Celebración de Primer Cumpleaños • {invitationConfig.eventDetails.receptionTime}
+                  🎂 Celebración de Primer Cumpleaños • {eventInfo.partyTime}
                 </span>
               ) : (
                 <span className="scope-banner-pill is-full">
-                  🕊️ Almuerzo de Bautizo ({invitationConfig.eventDetails.baptismTime}) y Cumpleaños ({invitationConfig.eventDetails.receptionTime})
+                  🕊️ Misa ({eventInfo.massTime}) • Almuerzo ({eventInfo.lunchTime}) • Cumpleaños ({eventInfo.partyTime})
                 </span>
               )}
             </div>
@@ -517,36 +519,64 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <p>{greetingMessage}</p>
             </div>
 
-            {/* Staggered Section 2: Baptism & Reception Grid */}
+            {/* Staggered Section 2: Mass, Lunch & Birthday Party Grid */}
             <div
               className={`invitation-events-grid ${
-                invitation.eventScope === 'party_only' ? 'is-party-only-layout' : ''
+                invitation.eventScope === 'party_only'
+                  ? 'is-party-only-layout'
+                  : 'is-three-events'
               }`}
             >
               {invitation.eventScope !== 'party_only' && (
-                <article className="event-detail-box stagger-item-2">
-                  <div className="event-box-title">
-                    <Church size={16} />
-                    <span>Ceremonia y Almuerzo de Bautizo</span>
-                  </div>
-                  <div className="event-time-row">
-                    <Clock size={14} />
-                    <strong>{invitationConfig.eventDetails.baptismTime}</strong>
-                  </div>
-                  <p className="event-place-name">{locations.baptismPlace}</p>
-                  <p className="event-place-address">
-                    {locations.baptismAddress}
-                  </p>
-                  <a
-                    href={locations.baptismMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-maps-link"
-                  >
-                    <MapPin size={14} />
-                    <span>Ubicación en Google Maps</span>
-                  </a>
-                </article>
+                <>
+                  <article className="event-detail-box stagger-item-2">
+                    <div className="event-box-title">
+                      <Church size={16} />
+                      <span>Misa de Bautizo</span>
+                    </div>
+                    <div className="event-time-row">
+                      <Clock size={14} />
+                      <strong>{eventInfo.massTime}</strong>
+                    </div>
+                    <p className="event-place-name">{eventInfo.massPlace}</p>
+                    <p className="event-place-address">
+                      {eventInfo.massAddress}
+                    </p>
+                    <a
+                      href={eventInfo.massMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-maps-link"
+                    >
+                      <MapPin size={14} />
+                      <span>Ubicación en Google Maps</span>
+                    </a>
+                  </article>
+
+                  <article className="event-detail-box stagger-item-2">
+                    <div className="event-box-title">
+                      <Utensils size={16} />
+                      <span>Almuerzo de Bautizo</span>
+                    </div>
+                    <div className="event-time-row">
+                      <Clock size={14} />
+                      <strong>{eventInfo.lunchTime}</strong>
+                    </div>
+                    <p className="event-place-name">{eventInfo.lunchPlace}</p>
+                    <p className="event-place-address">
+                      {eventInfo.lunchAddress}
+                    </p>
+                    <a
+                      href={eventInfo.lunchMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-maps-link"
+                    >
+                      <MapPin size={14} />
+                      <span>Ubicación en Google Maps</span>
+                    </a>
+                  </article>
+                </>
               )}
 
               <article
@@ -559,16 +589,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <span>
                     {invitation.eventScope === 'party_only'
                       ? 'Celebración de Cumpleaños'
-                      : 'Recepción y Fiesta de Cumpleaños'}
+                      : 'Fiesta de Cumpleaños'}
                   </span>
                 </div>
                 <div className="event-time-row">
                   <Clock size={14} />
-                  <strong>{invitationConfig.eventDetails.receptionTime}</strong>
+                  <strong>{eventInfo.partyTime}</strong>
                 </div>
-                <p className="event-place-name">{locations.receptionPlace}</p>
+                <p className="event-place-name">{eventInfo.partyPlace}</p>
                 <p className="event-place-address">
-                  {locations.receptionAddress}
+                  {eventInfo.partyAddress}
                 </p>
                 {invitation.eventScope !== 'party_only' && (
                   <p className="event-shared-note">
@@ -576,7 +606,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </p>
                 )}
                 <a
-                  href={locations.receptionMapsUrl}
+                  href={eventInfo.partyMapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-maps-link"
@@ -599,9 +629,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <span className="deadline-pill">
                   {canModify ? (
                     <>
-                      Modificable hasta:{' '}
+                      Última actualización permitida hasta:{' '}
                       <strong>
-                        {settings.rsvpDeadline.replace('T', ' ')}
+                        {formatDeadlineLabel(settings.rsvpDeadline)}
                       </strong>
                     </>
                   ) : (

@@ -118,19 +118,41 @@ export interface GlobalInvitationSettings {
   dashboardPin: string;
   /** Fecha límite (ISO string YYYY-MM-DDTHH:mm) hasta la que los invitados pueden modificar su confirmación */
   rsvpDeadline: string;
+  /** Fecha legible del evento (ej. "Sábado, 28 de Noviembre de 2026") */
+  eventDate?: string;
+  /** Hora editable de la Misa de Bautizo */
+  massTime?: string;
+  /** Lugar / Parroquia de la Misa */
+  massPlace?: string;
+  /** Dirección de la Misa */
+  massAddress?: string;
+  /** URL de Google Maps de la Misa */
+  massMapsUrl?: string;
+  /** Hora editable del Almuerzo de Bautizo */
+  lunchTime?: string;
+  /** Lugar del Almuerzo de Bautizo */
+  lunchPlace?: string;
+  /** Dirección del Almuerzo de Bautizo */
+  lunchAddress?: string;
+  /** URL de Google Maps del Almuerzo de Bautizo */
+  lunchMapsUrl?: string;
+  /** Si es true, el almuerzo usa el mismo lugar y dirección que el cumpleaños */
+  sameLocationForLunch?: boolean;
+  /** Hora editable de la Fiesta de Cumpleaños */
+  partyTime?: string;
   /** Lugar principal del evento (Cumpleaños / Recepción) */
   eventPlace?: string;
   /** Dirección modificable del evento */
   eventAddress?: string;
   /** URL de Google Maps del evento */
   eventMapsUrl?: string;
-  /** Si es true, el almuerzo de bautizo usa el mismo lugar y dirección */
+  /** Alias heredado: si es true, el almuerzo de bautizo usa el mismo lugar y dirección */
   sameLocationForBaptism?: boolean;
-  /** Lugar de ceremonia/almuerzo de bautizo */
+  /** Alias heredado: Lugar de ceremonia/almuerzo de bautizo */
   baptismPlace?: string;
-  /** Dirección de ceremonia/almuerzo de bautizo */
+  /** Alias heredado: Dirección de ceremonia/almuerzo de bautizo */
   baptismAddress?: string;
-  /** URL de Google Maps del bautizo */
+  /** Alias heredado: URL de Google Maps del bautizo */
   baptismMapsUrl?: string;
   /** Versión de limpieza de base de datos de invitados ejecutada */
   guestDbResetVersion?: string;
@@ -154,6 +176,17 @@ const LS_GUEST_DB_RESET_VERSION_KEY = 'cg_guest_db_reset_version';
 const DEFAULT_SETTINGS: GlobalInvitationSettings = {
   dashboardPin: '2026',
   rsvpDeadline: '2026-11-25T23:59',
+  eventDate: invitationConfig.eventDetails.date,
+  massTime: invitationConfig.eventDetails.massTime,
+  massPlace: invitationConfig.eventDetails.baptismPlace,
+  massAddress: invitationConfig.eventDetails.baptismAddress,
+  massMapsUrl: invitationConfig.eventDetails.baptismMapsUrl,
+  lunchTime: invitationConfig.eventDetails.lunchTime,
+  lunchPlace: invitationConfig.eventDetails.lunchPlace,
+  lunchAddress: invitationConfig.eventDetails.lunchAddress,
+  lunchMapsUrl: invitationConfig.eventDetails.lunchMapsUrl,
+  sameLocationForLunch: true,
+  partyTime: invitationConfig.eventDetails.receptionTime,
   eventPlace: invitationConfig.eventDetails.receptionPlace,
   eventAddress: invitationConfig.eventDetails.receptionAddress,
   eventMapsUrl: invitationConfig.eventDetails.receptionMapsUrl,
@@ -187,60 +220,146 @@ function stripUndefined<T>(value: T): T {
   return value;
 }
 
-/**
- * Resolves live event locations from Firestore settings with fallback to invitationConfig.
- */
-export function resolveEventLocations(
-  settings?: Partial<GlobalInvitationSettings>
-): {
+export interface ResolvedEventDetails {
+  eventDate: string;
+  massTime: string;
+  massPlace: string;
+  massAddress: string;
+  massMapsUrl: string;
+  lunchTime: string;
+  lunchPlace: string;
+  lunchAddress: string;
+  lunchMapsUrl: string;
+  partyTime: string;
+  partyPlace: string;
+  partyAddress: string;
+  partyMapsUrl: string;
   receptionPlace: string;
   receptionAddress: string;
   receptionMapsUrl: string;
   baptismPlace: string;
   baptismAddress: string;
   baptismMapsUrl: string;
-} {
-  const receptionPlace =
-    settings?.eventPlace?.trim() || invitationConfig.eventDetails.receptionPlace;
-  const receptionAddress =
-    settings?.eventAddress?.trim() ||
-    invitationConfig.eventDetails.receptionAddress;
-  const receptionMapsUrl =
-    settings?.eventMapsUrl?.trim() ||
-    (settings?.eventAddress?.trim()
-      ? `https://maps.google.com/?q=${encodeURIComponent(settings.eventAddress.trim())}`
-      : invitationConfig.eventDetails.receptionMapsUrl);
+}
 
-  if (settings?.sameLocationForBaptism) {
-    return {
-      receptionPlace,
-      receptionAddress,
-      receptionMapsUrl,
-      baptismPlace: receptionPlace,
-      baptismAddress: receptionAddress,
-      baptismMapsUrl: receptionMapsUrl,
-    };
+function buildMapsUrl(
+  customUrl?: string,
+  address?: string,
+  fallbackUrl?: string
+): string {
+  if (customUrl?.trim()) return customUrl.trim();
+  if (address?.trim()) {
+    return `https://maps.google.com/?q=${encodeURIComponent(address.trim())}`;
   }
+  return fallbackUrl || '';
+}
 
-  const baptismPlace =
-    settings?.baptismPlace?.trim() || invitationConfig.eventDetails.baptismPlace;
-  const baptismAddress =
+/**
+ * Resolves live event date, times, places, addresses, and Maps URLs from Firestore settings
+ * with fallback to invitationConfig.
+ */
+export function resolveEventDetails(
+  settings?: Partial<GlobalInvitationSettings>
+): ResolvedEventDetails {
+  const eventDate =
+    settings?.eventDate?.trim() || invitationConfig.eventDetails.date;
+
+  const massTime =
+    settings?.massTime?.trim() || invitationConfig.eventDetails.massTime;
+  const massPlace =
+    settings?.massPlace?.trim() ||
+    settings?.baptismPlace?.trim() ||
+    invitationConfig.eventDetails.baptismPlace;
+  const massAddress =
+    settings?.massAddress?.trim() ||
     settings?.baptismAddress?.trim() ||
     invitationConfig.eventDetails.baptismAddress;
-  const baptismMapsUrl =
-    settings?.baptismMapsUrl?.trim() ||
-    (settings?.baptismAddress?.trim()
-      ? `https://maps.google.com/?q=${encodeURIComponent(settings.baptismAddress.trim())}`
-      : invitationConfig.eventDetails.baptismMapsUrl);
+  const massMapsUrl = buildMapsUrl(
+    settings?.massMapsUrl || settings?.baptismMapsUrl,
+    settings?.massAddress || settings?.baptismAddress,
+    invitationConfig.eventDetails.baptismMapsUrl
+  );
+
+  const partyTime =
+    settings?.partyTime?.trim() || invitationConfig.eventDetails.receptionTime;
+  const partyPlace =
+    settings?.eventPlace?.trim() || invitationConfig.eventDetails.receptionPlace;
+  const partyAddress =
+    settings?.eventAddress?.trim() ||
+    invitationConfig.eventDetails.receptionAddress;
+  const partyMapsUrl = buildMapsUrl(
+    settings?.eventMapsUrl,
+    settings?.eventAddress,
+    invitationConfig.eventDetails.receptionMapsUrl
+  );
+
+  const lunchTime =
+    settings?.lunchTime?.trim() || invitationConfig.eventDetails.lunchTime;
+  const useSameLunchLocation =
+    settings?.sameLocationForLunch ?? settings?.sameLocationForBaptism ?? false;
+
+  const lunchPlace = useSameLunchLocation
+    ? partyPlace
+    : settings?.lunchPlace?.trim() || partyPlace;
+  const lunchAddress = useSameLunchLocation
+    ? partyAddress
+    : settings?.lunchAddress?.trim() || partyAddress;
+  const lunchMapsUrl = useSameLunchLocation
+    ? partyMapsUrl
+    : buildMapsUrl(settings?.lunchMapsUrl, settings?.lunchAddress, partyMapsUrl);
 
   return {
-    receptionPlace,
-    receptionAddress,
-    receptionMapsUrl,
-    baptismPlace,
-    baptismAddress,
-    baptismMapsUrl,
+    eventDate,
+    massTime,
+    massPlace,
+    massAddress,
+    massMapsUrl,
+    lunchTime,
+    lunchPlace,
+    lunchAddress,
+    lunchMapsUrl,
+    partyTime,
+    partyPlace,
+    partyAddress,
+    partyMapsUrl,
+    receptionPlace: partyPlace,
+    receptionAddress: partyAddress,
+    receptionMapsUrl: partyMapsUrl,
+    baptismPlace: massPlace,
+    baptismAddress: massAddress,
+    baptismMapsUrl: massMapsUrl,
   };
+}
+
+/**
+ * Resolves live event locations from Firestore settings with fallback to invitationConfig.
+ */
+export function resolveEventLocations(
+  settings?: Partial<GlobalInvitationSettings>
+): ResolvedEventDetails {
+  return resolveEventDetails(settings);
+}
+
+/**
+ * Formats an ISO datetime-local deadline string into a readable Spanish label.
+ */
+export function formatDeadlineLabel(deadlineIso: string): string {
+  if (!deadlineIso) return '';
+  const dt = new Date(deadlineIso);
+  if (Number.isNaN(dt.getTime())) {
+    return deadlineIso.replace('T', ' ');
+  }
+  const datePart = dt.toLocaleDateString('es-GT', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+  const timePart = dt.toLocaleTimeString('es-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return `${datePart} • ${timePart}`;
 }
 
 /**
@@ -301,7 +420,12 @@ export function buildInvitationGreetingMessage(
       childNames.length > 0
         ? formatSpanishNameList(childNames)
         : '[nombre de niño o niños]';
-    return `¡Hola, ${targetName}! Soy Christopher Gabriel. 🎉 Mami y papi están preparando mi fiesta de cumpleaños y me encantaría que vinieras. Pídele a tu mami o a tu papi que nos confirmen si pueden venir (tenemos un lugarcito reservado para ti y un acompañante). ¡Será una alegría conocernos! Saluditos.`;
+
+    if (childNames.length > 1) {
+      return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar con ustedes. Pídele a tu mami o papi que nos confirmen si pueden acompañarnos a festejar. (Tenemos un lugarcito reservado para ustedes y un acompañante)\n¡Será una alegría celebrar con ustedes! Saludos`;
+    }
+
+    return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar contigo. Pídele a tu mami o papi que nos confirmen si pueden acompañarnos a festejar. (Tenemos un lugarcito reservado para ti y un acompañante)\n¡Será una alegría celebrar contigo! Saludos`;
   }
 
   return '¡Hola! soy Christopher Gabriel: 🎈 mami y papi están preparando mi cumpleaños y me encantaría que vinieras. Por favor, avísanos si nos puedes acompañar ese día (tenemos reservado tu lugarcito). ¡Qué emoción poder conocernos por fin! Un abrazo.';
@@ -760,11 +884,12 @@ export async function submitGuestRsvp(
   const declinedMembers = payload.members
     .filter((m) => m.status === 'declined')
     .map((m) => m.name);
+  const ev = resolveEventDetails(settings);
   const scope: EventScope = existingRecord.eventScope || 'full';
   const scopeLabel =
     scope === 'party_only'
-      ? 'Cumpleaños (2:30 PM)'
-      : 'Bautizo (11:30 AM) + Cumpleaños';
+      ? `Cumpleaños (${ev.partyTime})`
+      : `Misa (${ev.massTime}) • Almuerzo (${ev.lunchTime}) • Cumpleaños (${ev.partyTime})`;
 
   const summaryParts: string[] = [];
   if (attendingMembers.length > 0) {
