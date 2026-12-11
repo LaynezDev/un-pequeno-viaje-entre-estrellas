@@ -1591,6 +1591,7 @@ export const DashboardPage: React.FC = () => {
       apiKey: fbApiKey.trim(),
       projectId: fbProjectId.trim(),
       authDomain: fbAuthDomain.trim() || `${fbProjectId.trim()}.firebaseapp.com`,
+      storageBucket: `${fbProjectId.trim()}.firebasestorage.app`,
       appId: fbAppId.trim(),
     });
     window.location.reload();
@@ -4270,11 +4271,13 @@ export const DashboardPage: React.FC = () => {
             <span>
               {isFirebaseConnected() ? (
                 <>
-                  Conectado a Firebase: recuerda tener publicadas las reglas de{' '}
-                  <code>firestore.rules</code> (colección{' '}
-                  <code>gallery_media</code>) y <code>storage.rules</code>{' '}
-                  (carpeta <code>gallery/</code>) para que los invitados suban
-                  fotos y videos sin bloqueos.
+                  Conectado a Firebase: las <strong>fotos</strong> se guardan
+                  automáticamente (en Storage o como respaldo en Firestore{' '}
+                  <code>gallery_media</code>). Para subir <strong>videos</strong>{' '}
+                  (hasta 100 MB) y fotos en resolución original, asegúrate de
+                  tener activado <strong>Firebase Storage</strong> en Firebase
+                  Console y publicadas las reglas de{' '}
+                  <code>firestore.rules</code> y <code>storage.rules</code>.
                 </>
               ) : (
                 <>

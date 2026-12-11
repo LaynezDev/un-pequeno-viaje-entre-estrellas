@@ -11,7 +11,11 @@ import {
   ref,
   uploadBytesResumable,
 } from 'firebase/storage';
-import { getDb, getFirebaseStorage } from '../config/firebaseConfig';
+import {
+  getDb,
+  getFirebaseStorage,
+  getFirebaseStorageCandidates,
+} from '../config/firebaseConfig';
 import { normalizeUtf8Text } from './invitationService';
 
 export type GalleryMediaType = 'image' | 'video';
@@ -63,6 +67,7 @@ interface LocalStoredMediaRecord {
 
 // Cache object URLs by item id to avoid thumbnail flicker across re-renders
 const localObjectUrlCache = new Map<string, string>();
+let cachedWorkingBucket: string | null = null;
 
 /**
  * Detects whether a File is a supported image or video based on MIME type or extension.
@@ -105,12 +110,28 @@ function sortByNewest(items: GalleryMediaItem[]): GalleryMediaItem[] {
   );
 }
 
-function translateFirebaseGalleryError(err: unknown): string {
-  const code =
-    err && typeof err === 'object' && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
+function getFirebaseErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as { code?: unknown }).code || '');
+  }
+  return '';
+}
+
+function translateFirebaseGalleryError(
+  err: unknown,
+  context?: { mediaType?: GalleryMediaType }
+): string {
+  const code = getFirebaseErrorCode(err);
   const msg = err instanceof Error ? err.message : String(err || '');
+
+  console.error('[Gallery Firebase Error]', {
+    code,
+    msg,
+    customData:
+      err && typeof err === 'object' && 'customData' in err
+        ? (err as { customData?: unknown }).customData
+        : undefined,
+  });
 
   if (
     code.includes('storage/unauthorized') ||
@@ -121,13 +142,89 @@ function translateFirebaseGalleryError(err: unknown): string {
   }
 
   if (
+    code.includes('storage/unknown') ||
     code.includes('storage/bucket-not-found') ||
-    code.includes('storage/no-default-bucket')
+    code.includes('storage/no-default-bucket') ||
+    code.includes('storage/retry-limit-exceeded')
   ) {
-    return 'Firebase Storage no está habilitado o falta el bucket configurado en el proyecto.';
+    return context?.mediaType === 'video'
+      ? 'Firebase Storage aún no está activado o no tiene reglas publicadas para videos. En Firebase Console ve a Compilación → Storage → Comenzar y publica las reglas de storage.rules.'
+      : 'Firebase Storage devolvió un error de conexión/bucket (storage/unknown). Activa Storage en Firebase Console (Compilación → Storage → Comenzar) y publica storage.rules.';
   }
 
   return msg || 'No se pudo completar la operación en la galería.';
+}
+
+/**
+ * Compresses an image file in the browser into a JPEG/original data URL below ~800 KB
+ * so photos can be saved directly in Firestore (`gallery_media`) if Storage isn't enabled yet.
+ */
+async function compressImageToFirestoreDataUrl(file: File): Promise<string> {
+  const MAX_DATA_URL_LENGTH = 800_000;
+
+  if (
+    file.size <= 520_000 &&
+    ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(
+      (file.type || '').toLowerCase()
+    )
+  ) {
+    const directDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () =>
+        reject(new Error('No se pudo leer la foto seleccionada.'));
+      reader.readAsDataURL(file);
+    });
+    if (directDataUrl && directDataUrl.length <= MAX_DATA_URL_LENGTH) {
+      return directDataUrl;
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () =>
+        reject(
+          new Error(
+            'Este formato de foto no pudo procesarse en el navegador; activa Firebase Storage para subirlo sin compresión.'
+          )
+        );
+      el.src = objectUrl;
+    });
+
+    const attempts: Array<{ maxDim: number; quality: number }> = [
+      { maxDim: 1440, quality: 0.8 },
+      { maxDim: 1200, quality: 0.72 },
+      { maxDim: 960, quality: 0.65 },
+      { maxDim: 760, quality: 0.55 },
+    ];
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo inicializar el compresor de imágenes.');
+    }
+
+    for (const { maxDim, quality } of attempts) {
+      const longest = Math.max(img.width, img.height, 1);
+      const scale = longest > maxDim ? maxDim / longest : 1;
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const candidateUrl = canvas.toDataURL('image/jpeg', quality);
+      if (candidateUrl.length <= MAX_DATA_URL_LENGTH) {
+        return candidateUrl;
+      }
+    }
+
+    return canvas.toDataURL('image/jpeg', 0.45);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function openLocalGalleryDb(): Promise<IDBDatabase> {
@@ -281,53 +378,109 @@ export async function uploadGalleryMedia(params: {
     file.type || (mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
 
   const db = getDb();
-  const storage = getFirebaseStorage();
 
-  if (db && storage) {
+  if (db) {
+    const rawCandidates = getFirebaseStorageCandidates();
+    const candidates = cachedWorkingBucket
+      ? [
+          ...rawCandidates.filter((c) => c.bucket === cachedWorkingBucket),
+          ...rawCandidates.filter((c) => c.bucket !== cachedWorkingBucket),
+        ]
+      : rawCandidates;
+
     const storagePath = `gallery/${id}_${safeName}`;
-    const storageRef = ref(storage, storagePath);
+    let lastStorageError: unknown = null;
 
-    try {
-      const uploadTask = uploadBytesResumable(storageRef, file, {
-        contentType: mimeType,
-      });
+    for (const candidate of candidates) {
+      const storageRef = ref(candidate.storage, storagePath);
+      try {
+        const uploadTask = uploadBytesResumable(storageRef, file, {
+          contentType: mimeType,
+        });
 
-      await new Promise<void>((resolve, reject) => {
-        uploadTask.on(
-          'state_changed',
-          (snapshot) => {
-            if (snapshot.totalBytes > 0) {
-              const pct = Math.round(
-                (snapshot.bytesTransferred / snapshot.totalBytes) * 100
-              );
-              onProgress?.(pct);
-            }
-          },
-          (err) => reject(err),
-          () => resolve()
-        );
-      });
+        await new Promise<void>((resolve, reject) => {
+          uploadTask.on(
+            'state_changed',
+            (snapshot) => {
+              if (snapshot.totalBytes > 0) {
+                const pct = Math.min(
+                  95,
+                  Math.round(
+                    (snapshot.bytesTransferred / snapshot.totalBytes) * 100
+                  )
+                );
+                onProgress?.(pct);
+              }
+            },
+            (err) => reject(err),
+            () => resolve()
+          );
+        });
 
-      const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
-      const item: GalleryMediaItem = {
-        id,
-        type: mediaType,
-        url: downloadUrl,
-        storagePath,
-        fileName: file.name,
-        mimeType,
-        sizeBytes: file.size,
-        uploaderName: cleanUploader,
-        ...(cleanCaption ? { caption: cleanCaption } : {}),
-        createdAt,
-      };
+        const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
+        cachedWorkingBucket = candidate.bucket;
 
-      await setDoc(doc(db, 'gallery_media', id), item);
-      onProgress?.(100);
-      return item;
-    } catch (err) {
-      throw new Error(translateFirebaseGalleryError(err));
+        const item: GalleryMediaItem = {
+          id,
+          type: mediaType,
+          url: downloadUrl,
+          storagePath,
+          fileName: file.name,
+          mimeType,
+          sizeBytes: file.size,
+          uploaderName: cleanUploader,
+          ...(cleanCaption ? { caption: cleanCaption } : {}),
+          createdAt,
+        };
+
+        await setDoc(doc(db, 'gallery_media', id), item);
+        onProgress?.(100);
+        return item;
+      } catch (err) {
+        lastStorageError = err;
+        const code = getFirebaseErrorCode(err);
+        if (code.includes('storage/unauthorized')) {
+          break;
+        }
+      }
     }
+
+    // Automatic Firestore backup for photos when Firebase Storage bucket isn't active yet
+    if (mediaType === 'image') {
+      try {
+        onProgress?.(45);
+        const compressedUrl = await compressImageToFirestoreDataUrl(file);
+        onProgress?.(85);
+        const item: GalleryMediaItem = {
+          id,
+          type: 'image',
+          url: compressedUrl,
+          fileName: file.name,
+          mimeType: compressedUrl.startsWith('data:image/jpeg')
+            ? 'image/jpeg'
+            : mimeType,
+          sizeBytes: file.size,
+          uploaderName: cleanUploader,
+          ...(cleanCaption ? { caption: cleanCaption } : {}),
+          createdAt,
+        };
+
+        await setDoc(doc(db, 'gallery_media', id), item);
+        onProgress?.(100);
+        return item;
+      } catch (firestoreErr) {
+        throw new Error(
+          translateFirebaseGalleryError(firestoreErr, { mediaType })
+        );
+      }
+    }
+
+    throw new Error(
+      translateFirebaseGalleryError(
+        lastStorageError || new Error('storage/unknown'),
+        { mediaType }
+      )
+    );
   }
 
   // Local fallback with IndexedDB (persists across reloads and works in offline/demo mode)
@@ -444,7 +597,7 @@ export async function deleteGalleryMedia(
   item: GalleryMediaItem
 ): Promise<void> {
   const db = getDb();
-  const storage = getFirebaseStorage();
+  const storage = getFirebaseStorage(cachedWorkingBucket || undefined);
 
   if (db) {
     try {
@@ -453,20 +606,20 @@ export async function deleteGalleryMedia(
         try {
           await deleteObject(ref(storage, item.storagePath));
         } catch (storageErr: unknown) {
-          const code =
-            storageErr &&
-            typeof storageErr === 'object' &&
-            'code' in storageErr
-              ? String((storageErr as { code?: unknown }).code || '')
-              : '';
-          if (!code.includes('storage/object-not-found')) {
+          const code = getFirebaseErrorCode(storageErr);
+          if (
+            !code.includes('storage/object-not-found') &&
+            !code.includes('storage/unknown')
+          ) {
             throw storageErr;
           }
         }
       }
       return;
     } catch (err) {
-      throw new Error(translateFirebaseGalleryError(err));
+      throw new Error(
+        translateFirebaseGalleryError(err, { mediaType: item.type })
+      );
     }
   }
 

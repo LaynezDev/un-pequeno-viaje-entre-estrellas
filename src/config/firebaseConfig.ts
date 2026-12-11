@@ -88,7 +88,7 @@ export function getFirebaseCredentials(): FirebaseCredentials | null {
       projectId: envProjectId,
       storageBucket:
         import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
-        `${envProjectId}.appspot.com`,
+        `${envProjectId}.firebasestorage.app`,
       messagingSenderId:
         import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
       appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
@@ -140,7 +140,7 @@ export function saveRuntimeFirebaseCredentials(
 
 let firestoreInstance: Firestore | null = null;
 let firebaseAppInstance: FirebaseApp | null = null;
-let storageInstance: FirebaseStorage | null = null;
+const storageInstanceByBucket = new Map<string, FirebaseStorage>();
 
 export function getDb(): Firestore | null {
   if (firestoreInstance) return firestoreInstance;
@@ -173,15 +173,62 @@ export function isFirebaseConnected(): boolean {
   return getDb() !== null;
 }
 
-export function getFirebaseStorage(): FirebaseStorage | null {
-  if (storageInstance) return storageInstance;
-  const db = getDb();
-  if (!db || !firebaseAppInstance) return null;
+function cleanBucketName(bucket?: string): string {
+  return (bucket || '').trim().replace(/^gs:\/\//i, '').replace(/\/+$/, '');
+}
 
-  try {
-    storageInstance = getStorage(firebaseAppInstance);
-    return storageInstance;
-  } catch {
-    return null;
+/**
+ * Returns Firebase Storage instances to try in priority order:
+ * 1) Configured storageBucket
+ * 2) Modern `<projectId>.firebasestorage.app`
+ * 3) Legacy `<projectId>.appspot.com`
+ */
+export function getFirebaseStorageCandidates(): Array<{
+  bucket: string;
+  storage: FirebaseStorage;
+}> {
+  const db = getDb();
+  if (!db || !firebaseAppInstance) return [];
+
+  const projectId = firebaseAppInstance.options.projectId || '';
+  const configured = cleanBucketName(firebaseAppInstance.options.storageBucket);
+  const bucketNames = Array.from(
+    new Set(
+      [
+        configured,
+        projectId ? `${projectId}.firebasestorage.app` : '',
+        projectId ? `${projectId}.appspot.com` : '',
+      ].filter(Boolean)
+    )
+  );
+
+  const candidates: Array<{ bucket: string; storage: FirebaseStorage }> = [];
+  for (const bucket of bucketNames) {
+    try {
+      let instance = storageInstanceByBucket.get(bucket);
+      if (!instance) {
+        instance = getStorage(firebaseAppInstance, `gs://${bucket}`);
+        instance.maxUploadRetryTime = 15000;
+        storageInstanceByBucket.set(bucket, instance);
+      }
+      candidates.push({ bucket, storage: instance });
+    } catch {
+      // Ignore invalid bucket URL candidate
+    }
   }
+
+  return candidates;
+}
+
+export function getFirebaseStorage(
+  preferredBucket?: string
+): FirebaseStorage | null {
+  const candidates = getFirebaseStorageCandidates();
+  if (candidates.length === 0) return null;
+  if (preferredBucket) {
+    const cleanPreferred = cleanBucketName(preferredBucket);
+    const match = candidates.find((c) => c.bucket === cleanPreferred);
+    if (match) return match.storage;
+  }
+  return candidates[0].storage;
 }
