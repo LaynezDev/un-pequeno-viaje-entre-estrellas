@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -9,6 +9,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  CalendarPlus,
+  Download,
+  ExternalLink,
   Clock,
   MapPin,
   Church,
@@ -40,6 +43,11 @@ import {
   resolveEventDetails,
   submitGuestRsvp,
 } from '../services/invitationService';
+import {
+  buildCalendarEventPayload,
+  buildGoogleCalendarUrl,
+  downloadIcsReminder,
+} from '../utils/calendarReminder';
 
 interface HudOverlayProps {
   stage: SceneStage;
@@ -98,6 +106,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const [savingRsvp, setSavingRsvp] = useState(false);
   const [rsvpError, setRsvpError] = useState('');
   const [rsvpSuccess, setRsvpSuccess] = useState('');
+  const [lastSavedAttending, setLastSavedAttending] = useState<boolean | null>(
+    null
+  );
+  const [calendarSavedHint, setCalendarSavedHint] = useState('');
 
   useEffect(() => {
     setDraftMembers(invitation.members);
@@ -109,6 +121,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       )
     );
     setDraftNotes(invitation.notes ?? '');
+    setLastSavedAttending(null);
+    setCalendarSavedHint('');
   }, [invitation]);
 
   const activePlanetIdx = getPlanetIndexForStage(stage);
@@ -126,6 +140,73 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const eventInfo = resolveEventDetails(settings);
   const greetingMessage = buildInvitationGreetingMessage(invitation);
   const kidsMode = isKidsInvitation(invitation);
+
+  const savedAttendingFromProp =
+    Boolean(invitation.respondedAt) &&
+    invitation.members.some((m) => m.status === 'attending');
+  const hasConfirmedAttendance =
+    lastSavedAttending !== null ? lastSavedAttending : savedAttendingFromProp;
+
+  const confirmedAttendingNames = useMemo(() => {
+    const sourceMembers =
+      lastSavedAttending === true ? draftMembers : invitation.members;
+    const sourcePlusCount =
+      lastSavedAttending === true
+        ? draftPlusCount
+        : invitation.selectedPlusOnesCount;
+    const sourcePlusNames =
+      lastSavedAttending === true ? draftPlusNames : invitation.plusOneNames;
+
+    const titulars = sourceMembers
+      .filter((m) => m.status === 'attending')
+      .map((m) => m.name.trim())
+      .filter(Boolean);
+    const companions = sourcePlusNames
+      .slice(0, sourcePlusCount)
+      .map((name) => name.trim())
+      .filter(Boolean);
+
+    return [...titulars, ...companions];
+  }, [
+    lastSavedAttending,
+    draftMembers,
+    draftPlusCount,
+    draftPlusNames,
+    invitation.members,
+    invitation.selectedPlusOnesCount,
+    invitation.plusOneNames,
+  ]);
+
+  const calendarPayload = useMemo(() => {
+    if (!hasConfirmedAttendance) return null;
+    return buildCalendarEventPayload({
+      invitation,
+      eventInfo,
+      settings,
+      attendingNames: confirmedAttendingNames,
+      invitationUrl:
+        typeof window !== 'undefined' ? window.location.href : undefined,
+    });
+  }, [
+    hasConfirmedAttendance,
+    invitation,
+    eventInfo,
+    settings,
+    confirmedAttendingNames,
+  ]);
+
+  const googleCalendarUrl = useMemo(
+    () => (calendarPayload ? buildGoogleCalendarUrl(calendarPayload) : ''),
+    [calendarPayload]
+  );
+
+  const handleDownloadCalendar = () => {
+    if (!calendarPayload) return;
+    downloadIcsReminder(calendarPayload);
+    setCalendarSavedHint(
+      '✓ Archivo de calendario descargado. Ábrelo para guardar los recordatorios en tu dispositivo.'
+    );
+  };
 
   const handleSetMemberStatus = (
     memberId: string,
@@ -179,6 +260,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         plusOneNames: draftPlusNames,
         notes: draftNotes,
       });
+      setLastSavedAttending(anyMemberAttending);
+      setCalendarSavedHint('');
       setRsvpSuccess(
         '¡Tu confirmación ha sido guardada! Puedes modificarla hasta la fecha límite.'
       );
@@ -802,6 +885,51 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 )}
               </div>
             </form>
+
+            {/* Calendar Reminder Card: Visible ONLY when at least one member has confirmed attendance */}
+            {hasConfirmedAttendance && calendarPayload && (
+              <section
+                className="rsvp-calendar-card stagger-item-4"
+                aria-label="Agregar recordatorio al calendario"
+              >
+                <div className="rsvp-calendar-header">
+                  <div className="rsvp-calendar-title-wrap">
+                    <CalendarPlus size={18} />
+                    <h4>Agrega este día a tu calendario</h4>
+                  </div>
+                  <span className="rsvp-calendar-date-pill">
+                    {eventInfo.eventDate}
+                  </span>
+                </div>
+                <p className="rsvp-calendar-desc">
+                  Guarda el evento para tenerlo entre tus recordatorios (incluye
+                  alerta 1 día antes y 2 horas antes).
+                </p>
+                <div className="rsvp-calendar-actions">
+                  <a
+                    href={googleCalendarUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-calendar-primary"
+                  >
+                    <CalendarPlus size={16} />
+                    <span>Google Calendar</span>
+                    <ExternalLink size={14} />
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-calendar-secondary"
+                    onClick={handleDownloadCalendar}
+                  >
+                    <Download size={16} />
+                    <span>Apple / Outlook (.ics)</span>
+                  </button>
+                </div>
+                {calendarSavedHint && (
+                  <p className="rsvp-calendar-hint">{calendarSavedHint}</p>
+                )}
+              </section>
+            )}
 
             {/* Staggered Section 4: FAMILY GROUP STATUS (Visible ONLY if invitation belongs to a familyGroupId) */}
             {invitation.familyGroupId && familyInvitations.length > 1 && (

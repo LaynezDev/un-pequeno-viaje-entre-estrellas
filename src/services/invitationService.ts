@@ -201,23 +201,83 @@ const DEFAULT_SETTINGS: GlobalInvitationSettings = {
   updatedAt: new Date().toISOString(),
 };
 
+const MOJIBAKE_PATTERN = /(?:Ã[\u0080-\u00FF]|Â[\u0080-\u00FF]|â€|ðŸ)/;
+const STRICT_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 /**
- * Recursively strips properties with `undefined` values so Firestore setDoc never rejects them.
+ * Repairs common UTF-8-as-Latin1 mojibake (e.g. "SofÃ­a" -> "Sofía") and normalizes
+ * all strings to Unicode NFC so Spanish accents always render accurately.
  */
-function stripUndefined<T>(value: T): T {
+export function normalizeUtf8Text(input: string): string {
+  if (!input) return input;
+  let result = input;
+
+  if (MOJIBAKE_PATTERN.test(result)) {
+    let allSingleByte = true;
+    const bytes = new Uint8Array(result.length);
+    for (let i = 0; i < result.length; i++) {
+      const code = result.charCodeAt(i);
+      if (code > 255) {
+        allSingleByte = false;
+        break;
+      }
+      bytes[i] = code;
+    }
+
+    if (allSingleByte) {
+      try {
+        result = STRICT_UTF8_DECODER.decode(bytes);
+      } catch {
+        // Fallback below if full string is not valid byte-packed UTF-8
+      }
+    }
+
+    if (MOJIBAKE_PATTERN.test(result)) {
+      result = result.replace(
+        /[\u00C2-\u00F4][\u0080-\u00BF]{1,3}/g,
+        (segment) => {
+          try {
+            const segBytes = new Uint8Array(segment.length);
+            for (let i = 0; i < segment.length; i++) {
+              segBytes[i] = segment.charCodeAt(i);
+            }
+            return STRICT_UTF8_DECODER.decode(segBytes);
+          } catch {
+            return segment;
+          }
+        }
+      );
+    }
+  }
+
+  return result.normalize('NFC');
+}
+
+/**
+ * Recursively normalizes all strings to valid UTF-8 NFC and strips `undefined` properties
+ * so Firestore setDoc never rejects them.
+ */
+export function sanitizeUtf8Data<T>(value: T): T {
+  if (typeof value === 'string') {
+    return normalizeUtf8Text(value) as unknown as T;
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => stripUndefined(item)) as unknown as T;
+    return value.map((item) => sanitizeUtf8Data(item)) as unknown as T;
   }
   if (value !== null && typeof value === 'object') {
     const cleaned: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v !== undefined) {
-        cleaned[k] = stripUndefined(v);
+        cleaned[k] = sanitizeUtf8Data(v);
       }
     }
     return cleaned as T;
   }
   return value;
+}
+
+function stripUndefined<T>(value: T): T {
+  return sanitizeUtf8Data(value);
 }
 
 export interface ResolvedEventDetails {
@@ -261,52 +321,53 @@ function buildMapsUrl(
 export function resolveEventDetails(
   settings?: Partial<GlobalInvitationSettings>
 ): ResolvedEventDetails {
+  const s = settings ? sanitizeUtf8Data(settings) : undefined;
   const eventDate =
-    settings?.eventDate?.trim() || invitationConfig.eventDetails.date;
+    s?.eventDate?.trim() || invitationConfig.eventDetails.date;
 
   const massTime =
-    settings?.massTime?.trim() || invitationConfig.eventDetails.massTime;
+    s?.massTime?.trim() || invitationConfig.eventDetails.massTime;
   const massPlace =
-    settings?.massPlace?.trim() ||
-    settings?.baptismPlace?.trim() ||
+    s?.massPlace?.trim() ||
+    s?.baptismPlace?.trim() ||
     invitationConfig.eventDetails.baptismPlace;
   const massAddress =
-    settings?.massAddress?.trim() ||
-    settings?.baptismAddress?.trim() ||
+    s?.massAddress?.trim() ||
+    s?.baptismAddress?.trim() ||
     invitationConfig.eventDetails.baptismAddress;
   const massMapsUrl = buildMapsUrl(
-    settings?.massMapsUrl || settings?.baptismMapsUrl,
-    settings?.massAddress || settings?.baptismAddress,
+    s?.massMapsUrl || s?.baptismMapsUrl,
+    s?.massAddress || s?.baptismAddress,
     invitationConfig.eventDetails.baptismMapsUrl
   );
 
   const partyTime =
-    settings?.partyTime?.trim() || invitationConfig.eventDetails.receptionTime;
+    s?.partyTime?.trim() || invitationConfig.eventDetails.receptionTime;
   const partyPlace =
-    settings?.eventPlace?.trim() || invitationConfig.eventDetails.receptionPlace;
+    s?.eventPlace?.trim() || invitationConfig.eventDetails.receptionPlace;
   const partyAddress =
-    settings?.eventAddress?.trim() ||
+    s?.eventAddress?.trim() ||
     invitationConfig.eventDetails.receptionAddress;
   const partyMapsUrl = buildMapsUrl(
-    settings?.eventMapsUrl,
-    settings?.eventAddress,
+    s?.eventMapsUrl,
+    s?.eventAddress,
     invitationConfig.eventDetails.receptionMapsUrl
   );
 
   const lunchTime =
-    settings?.lunchTime?.trim() || invitationConfig.eventDetails.lunchTime;
+    s?.lunchTime?.trim() || invitationConfig.eventDetails.lunchTime;
   const useSameLunchLocation =
-    settings?.sameLocationForLunch ?? settings?.sameLocationForBaptism ?? false;
+    s?.sameLocationForLunch ?? s?.sameLocationForBaptism ?? false;
 
   const lunchPlace = useSameLunchLocation
     ? partyPlace
-    : settings?.lunchPlace?.trim() || partyPlace;
+    : s?.lunchPlace?.trim() || partyPlace;
   const lunchAddress = useSameLunchLocation
     ? partyAddress
-    : settings?.lunchAddress?.trim() || partyAddress;
+    : s?.lunchAddress?.trim() || partyAddress;
   const lunchMapsUrl = useSameLunchLocation
     ? partyMapsUrl
-    : buildMapsUrl(settings?.lunchMapsUrl, settings?.lunchAddress, partyMapsUrl);
+    : buildMapsUrl(s?.lunchMapsUrl, s?.lunchAddress, partyMapsUrl);
 
   return {
     eventDate,
@@ -381,16 +442,18 @@ export function getChildNamesFromInvitation(
 ): string[] {
   const explicitChildren = inv.members
     .filter((m) => m.role === 'child')
-    .map((m) => m.name.trim())
+    .map((m) => normalizeUtf8Text(m.name).trim())
     .filter(Boolean);
   if (explicitChildren.length > 0) return explicitChildren;
 
   if (inv.audienceType === 'kids_with_adult') {
     const allMemberNames = inv.members
-      .map((m) => m.name.trim())
+      .map((m) => normalizeUtf8Text(m.name).trim())
       .filter(Boolean);
     if (allMemberNames.length > 0) return allMemberNames;
-    if (inv.displayTitle.trim()) return [inv.displayTitle.trim()];
+    if (inv.displayTitle.trim()) {
+      return [normalizeUtf8Text(inv.displayTitle).trim()];
+    }
   }
   return [];
 }
@@ -422,10 +485,10 @@ export function buildInvitationGreetingMessage(
         : '[nombre de niño o niños]';
 
     if (childNames.length > 1) {
-      return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar con ustedes. Pídele a tu mami o papi que nos confirmen si pueden acompañarnos a festejar. (Tenemos un lugarcito reservado para ustedes y un acompañante)\n¡Será una alegría celebrar con ustedes! Saludos`;
+      return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, les cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar con ustedes. Pídele a tu mami o papi que nos confirmen si pueden acompañarnos a festejar. (Tenemos un lugarcito reservado para ustedes y un acompañante)\n¡Será una alegría celebrar con ustedes! Saludos`;
     }
 
-    return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar contigo. Pídele a tu mami o papi que nos confirmen si pueden acompañarnos a festejar. (Tenemos un lugarcito reservado para ti y un acompañante)\n¡Será una alegría celebrar contigo! Saludos`;
+    return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar contigo. Pídele a tu mami o papi que nos confirme si puede acompañarnos a festejar. (Tenemos un lugarcito reservado para ti y un acompañante)\n¡Será una alegría celebrar contigo! Saludos`;
   }
 
   return '¡Hola! soy Christopher Gabriel: 🎈 mami y papi están preparando mi cumpleaños y me encantaría que vinieras. Por favor, avísanos si nos puedes acompañar ese día (tenemos reservado tu lugarcito). ¡Qué emoción poder conocernos por fin! Un abrazo.';
@@ -610,7 +673,9 @@ export async function fetchGlobalSettings(): Promise<GlobalInvitationSettings> {
       const ref = doc(db, 'settings', 'general');
       const snap = await getDoc(ref);
       if (snap.exists()) {
-        const data = snap.data() as Partial<GlobalInvitationSettings>;
+        const data = sanitizeUtf8Data(
+          snap.data() as Partial<GlobalInvitationSettings>
+        );
         return {
           ...DEFAULT_SETTINGS,
           ...data,
@@ -704,7 +769,7 @@ export function subscribeToInvitationByToken(
       if (snap.exists()) {
         currentSettings = {
           ...DEFAULT_SETTINGS,
-          ...(snap.data() as Partial<GlobalInvitationSettings>),
+          ...sanitizeUtf8Data(snap.data() as Partial<GlobalInvitationSettings>),
         };
         if (invLoaded) {
           emit();
@@ -731,7 +796,7 @@ export function subscribeToInvitationByToken(
         return;
       }
 
-      const inv = querySnap.docs[0].data() as InvitationRecord;
+      const inv = sanitizeUtf8Data(querySnap.docs[0].data() as InvitationRecord);
       currentInv = inv;
 
       if (unsubFamily) {
@@ -744,7 +809,7 @@ export function subscribeToInvitationByToken(
         try {
           const famSnap = await getDoc(doc(db, 'families', inv.familyGroupId));
           if (famSnap.exists()) {
-            famGroup = famSnap.data() as FamilyGroup;
+            famGroup = sanitizeUtf8Data(famSnap.data() as FamilyGroup);
           }
         } catch {
           // ignore
@@ -755,8 +820,8 @@ export function subscribeToInvitationByToken(
           where('familyGroupId', '==', inv.familyGroupId)
         );
         unsubFamily = onSnapshot(famQuery, (famQuerySnap) => {
-          const siblings = famQuerySnap.docs.map(
-            (d) => d.data() as InvitationRecord
+          const siblings = famQuerySnap.docs.map((d) =>
+            sanitizeUtf8Data(d.data() as InvitationRecord)
           );
           currentFamilyInvitations = siblings;
           currentFamilyGroup = famGroup;
@@ -994,7 +1059,7 @@ export function subscribeToDashboardData(
       if (snap.exists()) {
         settings = {
           ...DEFAULT_SETTINGS,
-          ...(snap.data() as Partial<GlobalInvitationSettings>),
+          ...sanitizeUtf8Data(snap.data() as Partial<GlobalInvitationSettings>),
         };
         emit();
       } else {
@@ -1011,17 +1076,19 @@ export function subscribeToDashboardData(
     });
 
     const unsubFamilies = onSnapshot(collection(db, 'families'), (snap) => {
-      families = snap.docs.map((d) => d.data() as FamilyGroup);
+      families = snap.docs.map((d) => sanitizeUtf8Data(d.data() as FamilyGroup));
       emit();
     });
 
     const unsubInvs = onSnapshot(collection(db, 'invitations'), (snap) => {
-      invitations = snap.docs.map((d) => d.data() as InvitationRecord);
+      invitations = snap.docs.map((d) =>
+        sanitizeUtf8Data(d.data() as InvitationRecord)
+      );
       emit();
     });
 
     const unsubTables = onSnapshot(collection(db, 'tables'), (snap) => {
-      tables = snap.docs.map((d) => d.data() as EventTable);
+      tables = snap.docs.map((d) => sanitizeUtf8Data(d.data() as EventTable));
       emit();
     });
 
@@ -1051,14 +1118,15 @@ export function subscribeToDashboardData(
 }
 
 export async function upsertFamilyGroup(family: FamilyGroup): Promise<void> {
+  const cleanFamily = stripUndefined(family);
   const db = getDb();
   if (db) {
-    await setDoc(doc(db, 'families', family.id), family);
+    await setDoc(doc(db, 'families', cleanFamily.id), cleanFamily);
   }
   const all = getLocalFamilies();
-  const idx = all.findIndex((f) => f.id === family.id);
-  if (idx >= 0) all[idx] = family;
-  else all.push(family);
+  const idx = all.findIndex((f) => f.id === cleanFamily.id);
+  if (idx >= 0) all[idx] = cleanFamily;
+  else all.push(cleanFamily);
   localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify(all));
   notifyLocalChange();
 }
@@ -1074,14 +1142,15 @@ export async function deleteFamilyGroup(familyId: string): Promise<void> {
 }
 
 export async function upsertTable(table: EventTable): Promise<void> {
+  const cleanTable = stripUndefined(table);
   const db = getDb();
   if (db) {
-    await setDoc(doc(db, 'tables', table.id), table);
+    await setDoc(doc(db, 'tables', cleanTable.id), cleanTable);
   }
   const all = getLocalTables();
-  const idx = all.findIndex((t) => t.id === table.id);
-  if (idx >= 0) all[idx] = table;
-  else all.push(table);
+  const idx = all.findIndex((t) => t.id === cleanTable.id);
+  if (idx >= 0) all[idx] = cleanTable;
+  else all.push(cleanTable);
   localStorage.setItem(LS_TABLES_KEY, JSON.stringify(all));
   notifyLocalChange();
 }
@@ -1579,6 +1648,118 @@ export async function runOneTimeGuestDbResetIfNeeded(): Promise<boolean> {
     return true;
   }
   return false;
+}
+
+/**
+ * Scans invitations, families, tables, and settings across Firestore and localStorage,
+ * repairs any mojibake / non-NFC UTF-8 strings, and counts any records containing
+ * irreversible Unicode replacement characters (`\uFFFD`).
+ */
+export async function repairDatabaseUtf8Encoding(): Promise<{
+  repairedInvitations: number;
+  repairedFamilies: number;
+  repairedTables: number;
+  corruptedWithReplacementChar: number;
+}> {
+  const result = {
+    repairedInvitations: 0,
+    repairedFamilies: 0,
+    repairedTables: 0,
+    corruptedWithReplacementChar: 0,
+  };
+
+  const hasReplacementChar = (obj: unknown): boolean =>
+    JSON.stringify(obj).includes('\uFFFD');
+
+  const db = getDb();
+  if (db) {
+    const [invSnap, famSnap, tblSnap, setSnap] = await Promise.all([
+      getDocs(collection(db, 'invitations')),
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'tables')),
+      getDoc(doc(db, 'settings', 'general')),
+    ]);
+
+    for (const d of invSnap.docs) {
+      const raw = d.data() as InvitationRecord;
+      const clean = stripUndefined(raw);
+      if (hasReplacementChar(clean)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(raw) !== JSON.stringify(clean)) {
+        await setDoc(doc(db, 'invitations', d.id), clean);
+        result.repairedInvitations++;
+      }
+    }
+
+    for (const d of famSnap.docs) {
+      const raw = d.data() as FamilyGroup;
+      const clean = stripUndefined(raw);
+      if (hasReplacementChar(clean)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(raw) !== JSON.stringify(clean)) {
+        await setDoc(doc(db, 'families', d.id), clean);
+        result.repairedFamilies++;
+      }
+    }
+
+    for (const d of tblSnap.docs) {
+      const raw = d.data() as EventTable;
+      const clean = stripUndefined(raw);
+      if (hasReplacementChar(clean)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(raw) !== JSON.stringify(clean)) {
+        await setDoc(doc(db, 'tables', d.id), clean);
+        result.repairedTables++;
+      }
+    }
+
+    if (setSnap.exists()) {
+      const raw = setSnap.data() as GlobalInvitationSettings;
+      const clean = stripUndefined(raw);
+      if (JSON.stringify(raw) !== JSON.stringify(clean)) {
+        await setDoc(doc(db, 'settings', 'general'), clean);
+      }
+    }
+  } else {
+    const localInvs = getLocalInvitations();
+    const cleanInvs = localInvs.map((inv) => {
+      const c = stripUndefined(inv);
+      if (hasReplacementChar(c)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(inv) !== JSON.stringify(c)) {
+        result.repairedInvitations++;
+      }
+      return c;
+    });
+    localStorage.setItem(LS_INVITATIONS_KEY, JSON.stringify(cleanInvs));
+
+    const localFams = getLocalFamilies();
+    const cleanFams = localFams.map((fam) => {
+      const c = stripUndefined(fam);
+      if (hasReplacementChar(c)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(fam) !== JSON.stringify(c)) {
+        result.repairedFamilies++;
+      }
+      return c;
+    });
+    localStorage.setItem(LS_FAMILIES_KEY, JSON.stringify(cleanFams));
+
+    const localTbls = getLocalTables();
+    const cleanTbls = localTbls.map((tbl) => {
+      const c = stripUndefined(tbl);
+      if (hasReplacementChar(c)) result.corruptedWithReplacementChar++;
+      if (JSON.stringify(tbl) !== JSON.stringify(c)) {
+        result.repairedTables++;
+      }
+      return c;
+    });
+    localStorage.setItem(LS_TABLES_KEY, JSON.stringify(cleanTbls));
+
+    const localSettings = getLocalSettings();
+    localStorage.setItem(
+      LS_SETTINGS_KEY,
+      JSON.stringify(stripUndefined(localSettings))
+    );
+    notifyLocalChange();
+  }
+
+  return result;
 }
 
 // ==================== ALERTS & DEVICE NOTIFICATIONS ====================

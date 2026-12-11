@@ -7,7 +7,56 @@ import {
   MemberRole,
   buildInvitationGreetingMessage,
   generateInvitationToken,
+  normalizeUtf8Text,
 } from '../services/invitationService';
+
+export type CsvEncodingLabel =
+  | 'UTF-8'
+  | 'Windows-1252 (Excel)'
+  | 'UTF-8 (tildes reparadas)';
+
+/**
+ * Decodes an uploaded CSV byte buffer cleanly:
+ * 1. Strips UTF-8 BOM if present
+ * 2. Tries strict UTF-8 decoding
+ * 3. Falls back to Windows-1252 (standard Spanish Excel ANSI CSV)
+ * 4. Repairs mojibake and normalizes to Unicode NFC
+ */
+export function decodeCsvArrayBuffer(buffer: ArrayBuffer): {
+  text: string;
+  detectedEncoding: CsvEncodingLabel;
+} {
+  let bytes = new Uint8Array(buffer);
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    bytes = bytes.slice(3);
+  }
+
+  try {
+    const strictUtf8 = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const repaired = normalizeUtf8Text(strictUtf8);
+    if (repaired !== strictUtf8.normalize('NFC')) {
+      return {
+        text: repaired,
+        detectedEncoding: 'UTF-8 (tildes reparadas)',
+      };
+    }
+    return {
+      text: repaired,
+      detectedEncoding: 'UTF-8',
+    };
+  } catch {
+    const win1252 = new TextDecoder('windows-1252').decode(bytes);
+    return {
+      text: win1252.normalize('NFC'),
+      detectedEncoding: 'Windows-1252 (Excel)',
+    };
+  }
+}
 
 export interface ParsedCsvGuestRow {
   rowNumber: number;
@@ -33,6 +82,7 @@ export interface CsvParseSummary {
   newTables: string[];
   totalPeopleCount: number;
   detectedDelimiter: ',' | ';' | '\t';
+  detectedEncoding?: string;
   fileError?: string;
 }
 
@@ -395,9 +445,10 @@ export function parseGuestCsvFile(
     existingFamilies: FamilyGroup[];
     existingTables: EventTable[];
     existingInvitations: InvitationRecord[];
+    detectedEncoding?: string;
   }
 ): CsvParseSummary {
-  const { lines, detectedDelimiter } = parseCsvText(rawText);
+  const { lines, detectedDelimiter } = parseCsvText(normalizeUtf8Text(rawText));
 
   if (lines.length === 0) {
     return {
@@ -408,6 +459,7 @@ export function parseGuestCsvFile(
       newTables: [],
       totalPeopleCount: 0,
       detectedDelimiter,
+      detectedEncoding: context.detectedEncoding,
       fileError:
         'El archivo CSV está vacío. Descarga la plantilla CSV y agrega al menos una fila de invitado.',
     };
@@ -432,6 +484,7 @@ export function parseGuestCsvFile(
       newTables: [],
       totalPeopleCount: 0,
       detectedDelimiter,
+      detectedEncoding: context.detectedEncoding,
       fileError:
         'No se encontró la columna obligatoria "titulo_invitacion" en los encabezados. Descarga la plantilla CSV oficial para respetar el diseño.',
     };
@@ -447,6 +500,7 @@ export function parseGuestCsvFile(
       newTables: [],
       totalPeopleCount: 0,
       detectedDelimiter,
+      detectedEncoding: context.detectedEncoding,
       fileError:
         'El archivo solo contiene encabezados y no tiene filas de invitados.',
     };
@@ -467,7 +521,7 @@ export function parseGuestCsvFile(
   const getCell = (cells: string[], col: CanonicalColumn): string => {
     const idx = columnMap.get(col);
     if (idx === undefined || idx >= cells.length) return '';
-    return (cells[idx] || '').trim();
+    return normalizeUtf8Text(cells[idx] || '').trim();
   };
 
   const rows: ParsedCsvGuestRow[] = [];
@@ -598,6 +652,19 @@ export function parseGuestCsvFile(
       })),
     });
 
+    const rawCombined = [
+      displayTitle,
+      rawKids,
+      rawAdults,
+      familyName,
+      tableName,
+    ].join(' ');
+    if (rawCombined.includes('\uFFFD')) {
+      warnings.push(
+        'Se detectó un carácter inválido (\uFFFD). Revisa las tildes de esta fila antes de importar.'
+      );
+    }
+
     rows.push({
       rowNumber: line.rowNumber,
       displayTitle,
@@ -646,5 +713,6 @@ export function parseGuestCsvFile(
     newTables: Array.from(newTablesMap.values()),
     totalPeopleCount,
     detectedDelimiter,
+    detectedEncoding: context.detectedEncoding,
   };
 }

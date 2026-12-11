@@ -99,9 +99,9 @@ body,
   width: fit-content;
   padding: 4px 11px;
   border-radius: 999px;
-  background: rgba(24, 36, 62, 0.65);
-  border: 1px solid rgba(243, 200, 107, 0.4);
-  color: var(--gold-soft);
+  background: rgba(14, 22, 42, 0.86);
+  border: 1px solid rgba(243, 200, 107, 0.55);
+  color: #ffe594;
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -114,15 +114,18 @@ body,
   font-size: clamp(1.1rem, 2.2vw, 1.5rem);
   font-weight: 600;
   font-style: italic;
-  color: var(--paper-cream);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.88),
+    0 4px 16px rgba(0, 0, 0, 0.72);
 }
 
 .hud-project-title small {
   font-family: var(--font-sans);
   font-style: normal;
   font-size: 0.72rem;
-  opacity: 0.85;
+  opacity: 0.95;
+  color: #ffebb3;
 }
 
 .hud-controls {
@@ -239,48 +242,65 @@ body,
 .finale-sky-protagonist-reveal {
   align-self: center;
   text-align: center;
-  margin-top: 2px;
+  max-width: min(92vw, 580px);
+  width: fit-content;
+  margin-top: 6px;
   margin-bottom: auto;
-  padding: 10px 24px 12px;
-  border-radius: 20px;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(24, 36, 62, 0.72) 0%,
-    rgba(24, 36, 62, 0.28) 75%,
-    rgba(24, 36, 62, 0) 100%
+  padding: 14px 28px 16px;
+  border-radius: 22px;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 20, 40, 0.92) 0%,
+    rgba(20, 31, 58, 0.88) 100%
   );
+  border: 1.5px solid rgba(243, 200, 107, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 14px 38px rgba(4, 8, 20, 0.72),
+    0 0 0 4px rgba(243, 200, 107, 0.18),
+    inset 0 1px 0 rgba(255, 245, 214, 0.25);
   animation: fadeSlideDown 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .finale-star-crown {
-  display: block;
-  font-size: 0.72rem;
+  display: inline-block;
+  padding: 4px 13px;
+  border-radius: 999px;
+  background: rgba(243, 200, 107, 0.18);
+  border: 1px solid rgba(255, 224, 138, 0.45);
+  font-size: clamp(0.74rem, 2.1vw, 0.85rem);
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #ffe28a;
-  margin-bottom: 4px;
+  color: #ffe799;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  margin-bottom: 8px;
 }
 
 .finale-protagonist-name {
   font-family: var(--font-serif);
-  font-size: clamp(1.75rem, 4.5vw, 2.75rem);
+  font-size: clamp(2rem, 5.4vw, 3.1rem);
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #fff8e6;
+  color: #ffffff;
   text-shadow:
-    0 2px 14px rgba(243, 198, 119, 0.65),
-    0 4px 24px rgba(0, 0, 0, 0.6);
-  line-height: 1.08;
+    0 2px 4px rgba(0, 0, 0, 0.92),
+    0 4px 18px rgba(0, 0, 0, 0.78),
+    0 0 24px rgba(243, 198, 119, 0.55);
+  line-height: 1.06;
 }
 
 .finale-event-subtitle {
   font-family: var(--font-serif);
   font-style: italic;
-  font-size: clamp(1.08rem, 2.4vw, 1.42rem);
-  color: #fce29c;
-  margin-top: 2px;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  font-weight: 600;
+  font-size: clamp(1.14rem, 2.8vw, 1.5rem);
+  color: #fff0c2;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(243, 200, 107, 0.35);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
 }
 
 @keyframes fadeSlideDown {
@@ -370,6 +390,7 @@ body,
 }
 
 .is-finale-intro-card {
+  background: rgba(253, 250, 243, 0.98);
   border-color: #e4b962;
   box-shadow:
     0 14px 38px rgba(10, 17, 32, 0.48),
@@ -382,10 +403,10 @@ body,
   gap: 7px;
   padding: 4px 14px;
   border-radius: 999px;
-  background: rgba(243, 198, 119, 0.28);
+  background: rgba(243, 198, 119, 0.38);
   border: 1px solid #d49e3d;
-  color: #6e4b11;
-  font-size: 0.78rem;
+  color: #4d3308;
+  font-size: 0.82rem;
   font-weight: 700;
   margin-bottom: 8px;
 }
@@ -507,8 +528,9 @@ body,
 .parallax-hint {
   display: block;
   font-size: 0.72rem;
-  color: var(--ink-soft);
-  opacity: 0.88;
+  color: #2c3b59;
+  opacity: 1;
+  font-weight: 600;
 }
 
 /* ==================== ESCENA 05: FULL PROGRESSIVE INVITATION SHEET ==================== */
@@ -543,16 +565,17 @@ body,
 
 .sheet-kicker {
   display: block;
-  font-size: 0.76rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  color: #8c621c;
+  color: #6e4a10;
 }
 
 .sheet-protagonist {
   font-family: var(--font-serif);
-  font-size: clamp(1.3rem, 2.8vw, 1.7rem);
+  font-size: clamp(1.45rem, 3.2vw, 1.9rem);
   font-weight: 700;
-  color: var(--ink-night);
+  letter-spacing: 0.04em;
+  color: #121c33;
 }
 
 .btn-minimize-sheet {
@@ -2359,6 +2382,19 @@ body,
     min-height: 38px;
   }
 
+  .finale-sky-protagonist-reveal {
+    padding: 11px 16px 13px;
+    border-radius: 18px;
+  }
+
+  .finale-protagonist-name {
+    font-size: clamp(1.7rem, 7.2vw, 2.2rem);
+  }
+
+  .finale-event-subtitle {
+    font-size: 1.08rem;
+  }
+
   .storybook-card {
     padding: 14px 16px 12px;
     border-radius: 18px;
@@ -3557,5 +3593,129 @@ body,
   .csv-modal-body,
   .csv-modal-footer {
     padding: 14px;
+  }
+}
+
+/* ==================== CALENDAR REMINDER CARD ==================== */
+.rsvp-calendar-card {
+  background: linear-gradient(180deg, #fffdf5 0%, #fbf0d5 100%);
+  border: 1.5px solid #d49e3d;
+  border-radius: 16px;
+  padding: 13px 15px;
+  margin-bottom: 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: 0 6px 18px rgba(154, 107, 25, 0.12);
+}
+
+.rsvp-calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rsvp-calendar-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #7c5412;
+}
+
+.rsvp-calendar-title-wrap h4 {
+  font-family: var(--font-serif);
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: var(--ink-night);
+}
+
+.rsvp-calendar-date-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 252, 245, 0.92);
+  border: 1px solid #d9b672;
+  color: #6b4912;
+}
+
+.rsvp-calendar-desc {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.rsvp-calendar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-calendar-primary,
+.btn-calendar-secondary {
+  flex: 1;
+  min-width: 170px;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.btn-calendar-primary {
+  background: linear-gradient(180deg, #f3c86b 0%, #dda53c 100%);
+  border: 1.5px solid #be8724;
+  color: #2c1e06;
+  box-shadow: 0 4px 12px rgba(190, 135, 36, 0.28);
+}
+
+.btn-calendar-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(190, 135, 36, 0.36);
+}
+
+.btn-calendar-secondary {
+  background: #fffdf8;
+  border: 1.5px solid #cfb176;
+  color: #5c4014;
+}
+
+.btn-calendar-secondary:hover {
+  background: #f8eed9;
+  transform: translateY(-1px);
+}
+
+.rsvp-calendar-hint {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #1f633d;
+  background: #e3f6eb;
+  border: 1px solid #9fd8b6;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+@media (max-width: 640px) {
+  .rsvp-calendar-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .btn-calendar-primary,
+  .btn-calendar-secondary {
+    width: 100%;
+    min-width: 0;
   }
 }

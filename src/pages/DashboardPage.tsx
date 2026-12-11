@@ -70,6 +70,7 @@ import {
   markAlertAsRead,
   markAllAlertsAsRead,
   registerAdminDevice,
+  repairDatabaseUtf8Encoding,
   resolveEventDetails,
   runOneTimeGuestDbResetIfNeeded,
   subscribeToAlerts,
@@ -85,6 +86,7 @@ import {
 import {
   CsvParseSummary,
   buildGuestCsvTemplate,
+  decodeCsvArrayBuffer,
   parseGuestCsvFile,
 } from '../utils/guestCsvImporter';
 import {
@@ -257,6 +259,8 @@ export const DashboardPage: React.FC = () => {
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [clearTablesToo, setClearTablesToo] = useState(false);
   const [clearingDb, setClearingDb] = useState(false);
+  const [repairingUtf8, setRepairingUtf8] = useState(false);
+  const [utf8RepairMsg, setUtf8RepairMsg] = useState('');
 
   // ==================== IMPORTAR LISTA DESDE CSV ====================
   const [showCsvImportModal, setShowCsvImportModal] = useState(false);
@@ -1043,11 +1047,13 @@ export const DashboardPage: React.FC = () => {
     if (!file) return;
 
     setCsvFileName(file.name);
-    const rawText = await file.text();
-    const parsed = parseGuestCsvFile(rawText, {
+    const buffer = await file.arrayBuffer();
+    const decoded = decodeCsvArrayBuffer(buffer);
+    const parsed = parseGuestCsvFile(decoded.text, {
       existingFamilies: families,
       existingTables: tables,
       existingInvitations: invitations,
+      detectedEncoding: decoded.detectedEncoding,
     });
     setCsvSummary(parsed);
   };
@@ -1437,6 +1443,36 @@ export const DashboardPage: React.FC = () => {
       setActiveToast(null);
     } finally {
       setClearingDb(false);
+    }
+  };
+
+  const handleRepairDatabaseUtf8 = async () => {
+    setRepairingUtf8(true);
+    setUtf8RepairMsg('');
+    try {
+      const res = await repairDatabaseUtf8Encoding();
+      const totalRepaired =
+        res.repairedInvitations + res.repairedFamilies + res.repairedTables;
+      if (res.corruptedWithReplacementChar > 0) {
+        setUtf8RepairMsg(
+          `⚠️ Se repararon ${totalRepaired} registro(s), pero ${res.corruptedWithReplacementChar} registro(s) contienen el símbolo "\uFFFD" irreversible (es necesario editarlos o volver a subir el CSV).`
+        );
+      } else if (totalRepaired > 0) {
+        setUtf8RepairMsg(
+          `✅ Se corrigieron las tildes (UTF-8 NFC) en ${res.repairedInvitations} invitaciones, ${res.repairedFamilies} familias y ${res.repairedTables} mesas.`
+        );
+      } else {
+        setUtf8RepairMsg(
+          '✅ Toda la base de datos ya está guardada correctamente en UTF-8 válido.'
+        );
+      }
+    } catch (err) {
+      setUtf8RepairMsg(
+        'Error al verificar UTF-8: ' +
+          (err instanceof Error ? err.message : String(err))
+      );
+    } finally {
+      setRepairingUtf8(false);
     }
   };
 
@@ -4153,6 +4189,30 @@ export const DashboardPage: React.FC = () => {
 
             <hr className="panel-divider" />
 
+            <div className="settings-subsection-box" style={{ marginBottom: '16px' }}>
+              <h3>🔤 Verificar y reparar tildes (UTF-8)</h3>
+              <p className="panel-helper" style={{ marginBottom: '4px' }}>
+                Si algún invitado o familia fue guardado anteriormente con caracteres extraños (por ejemplo desde un CSV antiguo), repara todas las tildes y ñ en Firestore a UTF-8 válido.
+              </p>
+              {utf8RepairMsg && (
+                <div className="form-feedback-banner">{utf8RepairMsg}</div>
+              )}
+              <div>
+                <button
+                  type="button"
+                  className="btn-secondary-journey"
+                  onClick={handleRepairDatabaseUtf8}
+                  disabled={repairingUtf8}
+                >
+                  <span>
+                    {repairingUtf8
+                      ? 'Verificando UTF-8...'
+                      : '🔤 Verificar y reparar tildes (UTF-8)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div className="danger-zone-box">
               <h3>🗑️ Vaciar Base de Datos de Invitados</h3>
               <p className="panel-helper" style={{ marginBottom: '10px' }}>
@@ -4356,6 +4416,12 @@ export const DashboardPage: React.FC = () => {
               {csvSummary && !csvSummary.fileError && (
                 <>
                   <div className="csv-summary-pills">
+                    {csvSummary.detectedEncoding && (
+                      <span className="guest-kpi-pill is-tabled">
+                        <span>Codificación:</span>{' '}
+                        <strong>{csvSummary.detectedEncoding} → UTF-8 válido</strong>
+                      </span>
+                    )}
                     <span className="guest-kpi-pill is-attending">
                       <CheckCircle2 size={14} />
                       <span>Invitaciones válidas:</span>{' '}

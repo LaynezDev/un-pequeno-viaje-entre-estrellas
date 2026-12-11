@@ -1,4 +1,4 @@
-titulo_invitacion,categoria,evento,ninos,adultos,acompanantes_extra,telefono,familia,mesa,token
+﻿titulo_invitacion,categoria,evento,ninos,adultos,acompanantes_extra,telefono,familia,mesa,token
 "Sofía López","ninos_y_adulto","solo_cumple","Sofía López","","1","+502 5555 1001","","Mesa 1 - Niños",""
 "Mateo y Lucas Pérez","ninos_y_adulto","almuerzo_y_cumple","Mateo Pérez | Lucas Pérez","Laura de Pérez","0","+502 5555 2002","Familia Pérez","Mesa 2 - Familia",""
 "Esposos Pérez","solo_adultos","almuerzo_y_cumple","","Juan Pérez | María Pérez","0","+502 5555 3003 | +502 5555 3004","Familia Pérez","Mesa 2 - Familia","esposos-perez"
