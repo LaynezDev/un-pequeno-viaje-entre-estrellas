@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Calendar,
   CalendarPlus,
+  Camera,
   Download,
   ExternalLink,
   Clock,
@@ -932,6 +933,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             )}
 
             {/* Staggered Section 4: FAMILY GROUP STATUS (Visible ONLY if invitation belongs to a familyGroupId) */}
+            {settings.galleryEnabled !== false && (
+              <div className="invitation-gallery-cta stagger-item-4">
+                <a
+                  href="/fotos"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-gallery-public-link"
+                >
+                  <Camera size={17} />
+                  <span>
+                    {settings.galleryPublicViewEnabled !== false
+                      ? 'Álbum de fotos y videos (ver y subir recuerdos)'
+                      : 'Subir tus fotos y videos del evento'}
+                  </span>
+                  <ExternalLink size={14} />
+                </a>
+              </div>
+            )}
+
             {invitation.familyGroupId && familyInvitations.length > 1 && (
               <section className="family-visibility-box stagger-item-4">
                 <div className="family-box-header">

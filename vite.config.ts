@@ -21,7 +21,7 @@ export default defineConfig({
         manualChunks: {
           'three-core': ['three'],
           'r3f-ecosystem': ['@react-three/fiber', '@react-three/drei'],
-          'firebase-sdk': ['firebase/app', 'firebase/firestore'],
+          'firebase-sdk': ['firebase/app', 'firebase/firestore', 'firebase/storage'],
           gsap: ['gsap'],
           'react-vendor': ['react', 'react-dom', 'lucide-react'],
         },

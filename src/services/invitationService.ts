@@ -162,6 +162,12 @@ export interface GlobalInvitationSettings {
   adminPhoneMom?: string;
   /** Lista de dispositivos autorizados de los papás */
   adminDevices?: AdminDevice[];
+  /** Activa o desactiva la página pública de fotos y videos (/fotos) */
+  galleryEnabled?: boolean;
+  /** Activa o desactiva que los invitados puedan ver las fotos y videos subidos */
+  galleryPublicViewEnabled?: boolean;
+  /** Activa o desactiva la subida de nuevas fotos y videos por los invitados */
+  galleryUploadsEnabled?: boolean;
   updatedAt: string;
 }
 
@@ -198,6 +204,9 @@ const DEFAULT_SETTINGS: GlobalInvitationSettings = {
   adminPhoneDad: '',
   adminPhoneMom: '',
   adminDevices: [],
+  galleryEnabled: true,
+  galleryPublicViewEnabled: true,
+  galleryUploadsEnabled: true,
   updatedAt: new Date().toISOString(),
 };
 
@@ -728,6 +737,62 @@ export async function updateGlobalSettings(
   localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(updated));
   notifyLocalChange();
   return updated;
+}
+
+/**
+ * Subscribe in real time to Global Settings (used by PublicGalleryPage and admin views).
+ */
+export function subscribeToGlobalSettings(
+  callback: (settings: GlobalInvitationSettings, loading: boolean) => void
+): () => void {
+  const db = getDb();
+
+  if (db) {
+    return onSnapshot(
+      doc(db, 'settings', 'general'),
+      (snap) => {
+        if (snap.exists()) {
+          callback(
+            {
+              ...DEFAULT_SETTINGS,
+              ...sanitizeUtf8Data(
+                snap.data() as Partial<GlobalInvitationSettings>
+              ),
+            },
+            false
+          );
+        } else {
+          callback(DEFAULT_SETTINGS, false);
+        }
+      },
+      (err) => {
+        console.warn(
+          'No se pudo suscribir a settings/general en Firestore, usando respaldo local:',
+          err
+        );
+        callback({ ...DEFAULT_SETTINGS, ...getLocalSettings() }, false);
+      }
+    );
+  }
+
+  const emitLocal = () => {
+    callback({ ...DEFAULT_SETTINGS, ...getLocalSettings() }, false);
+  };
+
+  emitLocal();
+
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === LS_SETTINGS_KEY) {
+      emitLocal();
+    }
+  };
+
+  window.addEventListener('cg-local-db-updated', emitLocal);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener('cg-local-db-updated', emitLocal);
+    window.removeEventListener('storage', onStorage);
+  };
 }
 
 /**

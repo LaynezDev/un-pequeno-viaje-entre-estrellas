@@ -14,6 +14,7 @@ import { invitationConfig } from './config/invitationConfig';
 import { SceneStage } from './camera/ImmersiveCamera';
 import { NotFound404 } from './pages/NotFound404';
 import { DashboardPage } from './pages/DashboardPage';
+import { PublicGalleryPage } from './pages/PublicGalleryPage';
 import {
   FamilyGroup,
   GlobalInvitationSettings,
@@ -39,11 +40,12 @@ function checkWebGLAvailable(): boolean {
 /**
  * Resolves the current route:
  * - `/mi_dashboard` -> Dashboard protected by Firebase PIN
+ * - `/fotos`, `/galeria`, `/album` -> Public Photo & Video Gallery
  * - `/?t=TOKEN`, `/?token=TOKEN`, `/i/TOKEN` -> Guest Invitation by Token
  * - `/` (root without token) -> 404 Not Found
  */
 function resolveRouteFromLocation(): {
-  type: 'dashboard' | 'invitation' | 'not-found';
+  type: 'dashboard' | 'gallery' | 'invitation' | 'not-found';
   token?: string;
 } {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -51,6 +53,10 @@ function resolveRouteFromLocation(): {
 
   if (path === '/mi_dashboard') {
     return { type: 'dashboard' };
+  }
+
+  if (path === '/fotos' || path === '/galeria' || path === '/album') {
+    return { type: 'gallery' };
   }
 
   const queryToken = params.get('t') || params.get('token');
@@ -250,6 +256,11 @@ export const App: React.FC = () => {
   // 1. Route: /mi_dashboard
   if (route.type === 'dashboard') {
     return <DashboardPage />;
+  }
+
+  // 2. Route: /fotos, /galeria, /album -> Public Photo & Video Gallery
+  if (route.type === 'gallery') {
+    return <PublicGalleryPage />;
   }
 
   // 2. Route: Root `/` without token -> 404 screen

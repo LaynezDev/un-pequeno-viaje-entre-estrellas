@@ -25,5 +25,10 @@ service cloud.firestore {
     match /alerts/{alertId} {
       allow read, write: if true;
     }
+
+    // Galería pública de fotos y videos del evento
+    match /gallery_media/{mediaId} {
+      allow read, write: if true;
+    }
   }
 }

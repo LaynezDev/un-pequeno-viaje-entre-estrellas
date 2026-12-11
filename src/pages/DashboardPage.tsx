@@ -39,6 +39,11 @@ import {
   Church,
   Utensils,
   PartyPopper,
+  Camera,
+  Eye,
+  EyeOff,
+  Film,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   AdminDevice,
@@ -89,6 +94,12 @@ import {
   decodeCsvArrayBuffer,
   parseGuestCsvFile,
 } from '../utils/guestCsvImporter';
+import {
+  GalleryMediaItem,
+  deleteGalleryMedia,
+  formatMediaFileSize,
+  subscribeToGalleryMedia,
+} from '../services/galleryService';
 import {
   getFirebaseCredentials,
   isFirebaseConnected,
@@ -146,9 +157,28 @@ export const DashboardPage: React.FC = () => {
   const [invitations, setInvitations] = useState<InvitationRecord[]>([]);
   const [tables, setTables] = useState<EventTable[]>([]);
   const [activeTab, setActiveTab] = useState<
-    'guests' | 'alerts' | 'tables' | 'invitations' | 'families' | 'settings'
+    | 'guests'
+    | 'alerts'
+    | 'tables'
+    | 'invitations'
+    | 'families'
+    | 'gallery'
+    | 'settings'
   >('guests');
   const [dbResetBanner, setDbResetBanner] = useState('');
+
+  // Public Photo/Video Gallery Controls & Moderation
+  const [galleryItems, setGalleryItems] = useState<GalleryMediaItem[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(true);
+  const [galleryError, setGalleryError] = useState('');
+  const [galleryFilter, setGalleryFilter] = useState<'all' | 'image' | 'video'>(
+    'all'
+  );
+  const [galleryNotice, setGalleryNotice] = useState('');
+  const [galleryLightboxItem, setGalleryLightboxItem] =
+    useState<GalleryMediaItem | null>(null);
+  const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null);
+  const [copiedGalleryUrl, setCopiedGalleryUrl] = useState(false);
 
   // Real-time Alerts and Notifications
   const [alerts, setAlerts] = useState<RsvpAlertRecord[]>([]);
@@ -353,6 +383,80 @@ export const DashboardPage: React.FC = () => {
     });
     return () => unsub();
   }, [unlocked]);
+
+  // Real-time listener for guest gallery photos & videos
+  useEffect(() => {
+    if (!unlocked) return;
+    const unsub = subscribeToGalleryMedia((items, loading, err) => {
+      setGalleryItems(items);
+      setGalleryLoading(loading);
+      setGalleryError(err || '');
+    });
+    return () => unsub();
+  }, [unlocked]);
+
+  const galleryPhotoCount = useMemo(
+    () => galleryItems.filter((item) => item.type === 'image').length,
+    [galleryItems]
+  );
+  const galleryVideoCount = useMemo(
+    () => galleryItems.filter((item) => item.type === 'video').length,
+    [galleryItems]
+  );
+  const filteredGalleryItems = useMemo(() => {
+    if (galleryFilter === 'all') return galleryItems;
+    return galleryItems.filter((item) => item.type === galleryFilter);
+  }, [galleryItems, galleryFilter]);
+
+  const handleToggleGallerySetting = async (
+    key:
+      | 'galleryEnabled'
+      | 'galleryPublicViewEnabled'
+      | 'galleryUploadsEnabled',
+    nextValue: boolean,
+    label: string
+  ) => {
+    setGalleryNotice('');
+    try {
+      await updateGlobalSettings({ [key]: nextValue });
+      setGalleryNotice(
+        `${label}: ${nextValue ? 'ACTIVADO ✓' : 'DESACTIVADO'}.`
+      );
+      setTimeout(() => setGalleryNotice(''), 3200);
+    } catch (err) {
+      setGalleryError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo actualizar la configuración del álbum.'
+      );
+    }
+  };
+
+  const handleDeleteGalleryItem = async (item: GalleryMediaItem) => {
+    const confirmed = window.confirm(
+      `¿Eliminar ${
+        item.type === 'video' ? 'el video' : 'la foto'
+      } compartido por ${item.uploaderName}? Esta acción no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    setDeletingMediaId(item.id);
+    setGalleryError('');
+    try {
+      await deleteGalleryMedia(item);
+      if (galleryLightboxItem?.id === item.id) {
+        setGalleryLightboxItem(null);
+      }
+      setGalleryNotice('Recuerdo eliminado del álbum.');
+      setTimeout(() => setGalleryNotice(''), 3000);
+    } catch (err) {
+      setGalleryError(
+        err instanceof Error ? err.message : 'No se pudo eliminar el archivo.'
+      );
+    } finally {
+      setDeletingMediaId(null);
+    }
+  };
 
   // Combined alerts: combines /alerts collection + lastAlert backup on invitations
   const displayAlerts = useMemo(() => {
@@ -1733,6 +1837,15 @@ export const DashboardPage: React.FC = () => {
         >
           <Users size={16} />
           <span>Grupos Familiares ({families.length})</span>
+        </button>
+
+        <button
+          type="button"
+          className={activeTab === 'gallery' ? 'is-active' : ''}
+          onClick={() => setActiveTab('gallery')}
+        >
+          <Camera size={16} />
+          <span>Álbum / Fotos ({galleryItems.length})</span>
         </button>
 
         <button
@@ -3965,6 +4078,342 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* ============================================================ */}
+      {/* ==================== TAB: ÁLBUM PÚBLICO DE FOTOS =========== */}
+      {/* ============================================================ */}
+      {activeTab === 'gallery' && (
+        <section className="dashboard-panel">
+          <div className="guests-overview-header">
+            <div>
+              <h2>Álbum Público de Fotos y Videos</h2>
+              <p className="panel-hint">
+                Controla en tiempo real si la página pública <code>/fotos</code>{' '}
+                está abierta, si los invitados pueden ver las fotos de los demás
+                y si pueden subir nuevos recuerdos.
+              </p>
+            </div>
+            <div className="gallery-dashboard-header-actions">
+              <a
+                href="/fotos"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-secondary-journey"
+              >
+                <ExternalLink size={15} />
+                <span>Abrir /fotos</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Real-time On/Off Switches */}
+          <div className="gallery-toggle-grid">
+            <div className="gallery-toggle-card">
+              <div className="gallery-toggle-info">
+                <strong>
+                  <Camera size={16} /> Página pública (/fotos)
+                </strong>
+                <p>
+                  {settings.galleryEnabled !== false
+                    ? 'Activa: los invitados pueden entrar a /fotos desde su enlace.'
+                    : 'Desactivada: muestra aviso de álbum cerrado/en preparación.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.galleryEnabled !== false}
+                className={`gallery-switch ${
+                  settings.galleryEnabled !== false ? 'is-on' : 'is-off'
+                }`}
+                onClick={() =>
+                  void handleToggleGallerySetting(
+                    'galleryEnabled',
+                    settings.galleryEnabled === false,
+                    'Página pública /fotos'
+                  )
+                }
+              >
+                <span>
+                  {settings.galleryEnabled !== false ? 'Activado' : 'Desactivado'}
+                </span>
+              </button>
+            </div>
+
+            <div className="gallery-toggle-card is-highlight">
+              <div className="gallery-toggle-info">
+                <strong>
+                  {settings.galleryPublicViewEnabled !== false ? (
+                    <Eye size={16} />
+                  ) : (
+                    <EyeOff size={16} />
+                  )}{' '}
+                  Ver fotos y videos en público
+                </strong>
+                <p>
+                  {settings.galleryPublicViewEnabled !== false
+                    ? 'Activado: los invitados van viendo todas las fotos y videos en vivo.'
+                    : 'Desactivado: solo pueden subir sus archivos; las fotos quedan privadas para ustedes.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.galleryPublicViewEnabled !== false}
+                className={`gallery-switch ${
+                  settings.galleryPublicViewEnabled !== false
+                    ? 'is-on'
+                    : 'is-off'
+                }`}
+                onClick={() =>
+                  void handleToggleGallerySetting(
+                    'galleryPublicViewEnabled',
+                    settings.galleryPublicViewEnabled === false,
+                    'Ver fotos y videos en público'
+                  )
+                }
+              >
+                <span>
+                  {settings.galleryPublicViewEnabled !== false
+                    ? 'Visible'
+                    : 'Oculto'}
+                </span>
+              </button>
+            </div>
+
+            <div className="gallery-toggle-card">
+              <div className="gallery-toggle-info">
+                <strong>
+                  <Upload size={16} /> Permitir subir fotos y videos
+                </strong>
+                <p>
+                  {settings.galleryUploadsEnabled !== false
+                    ? 'Activado: los invitados pueden cargar fotos y videos.'
+                    : 'Pausado: modo solo lectura para ver recuerdos sin nuevas cargas.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.galleryUploadsEnabled !== false}
+                className={`gallery-switch ${
+                  settings.galleryUploadsEnabled !== false ? 'is-on' : 'is-off'
+                }`}
+                onClick={() =>
+                  void handleToggleGallerySetting(
+                    'galleryUploadsEnabled',
+                    settings.galleryUploadsEnabled === false,
+                    'Subida de fotos y videos'
+                  )
+                }
+              >
+                <span>
+                  {settings.galleryUploadsEnabled !== false
+                    ? 'Permitido'
+                    : 'Pausado'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {galleryNotice && (
+            <p className="rsvp-alert is-success">{galleryNotice}</p>
+          )}
+          {galleryError && (
+            <p className="rsvp-alert is-error">{galleryError}</p>
+          )}
+
+          {/* Share Public Link Box */}
+          <div className="gallery-share-bar">
+            <div className="gallery-share-link-info">
+              <strong>Enlace público del álbum para invitados:</strong>
+              <code>
+                {typeof window !== 'undefined'
+                  ? `${window.location.origin}/fotos`
+                  : '/fotos'}
+              </code>
+            </div>
+            <div className="gallery-share-buttons">
+              <button
+                type="button"
+                className="btn-small-action"
+                onClick={() => {
+                  const url = `${window.location.origin}/fotos`;
+                  void navigator.clipboard.writeText(url);
+                  setCopiedGalleryUrl(true);
+                  setTimeout(() => setCopiedGalleryUrl(false), 2200);
+                }}
+              >
+                {copiedGalleryUrl ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedGalleryUrl ? '¡Copiado!' : 'Copiar enlace'}</span>
+              </button>
+
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `📸 ¡Comparte y mira las fotos y videos de la celebración de Christopher Gabriel aquí!: ${
+                    typeof window !== 'undefined'
+                      ? `${window.location.origin}/fotos`
+                      : ''
+                  }`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-small-action is-whatsapp"
+              >
+                <Share2 size={14} />
+                <span>Compartir por WhatsApp</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Firebase Storage & Rules Notice */}
+          <div className="gallery-rules-note">
+            <ShieldCheck size={16} />
+            <span>
+              {isFirebaseConnected() ? (
+                <>
+                  Conectado a Firebase: recuerda tener publicadas las reglas de{' '}
+                  <code>firestore.rules</code> (colección{' '}
+                  <code>gallery_media</code>) y <code>storage.rules</code>{' '}
+                  (carpeta <code>gallery/</code>) para que los invitados suban
+                  fotos y videos sin bloqueos.
+                </>
+              ) : (
+                <>
+                  Modo respaldo local activo: las fotos y videos de prueba se
+                  guardan localmente en IndexedDB de este navegador.
+                </>
+              )}
+            </span>
+          </div>
+
+          {/* Dashboard Gallery Moderation Grid (always visible to parents) */}
+          <div className="gallery-feed-toolbar">
+            <div>
+              <h3>Recuerdos recibidos ({galleryItems.length})</h3>
+              <p className="panel-hint">
+                Como anfitriones, aquí siempre pueden ver, descargar o eliminar
+                cualquier foto o video aunque la vista pública esté desactivada.
+              </p>
+            </div>
+            <div className="gallery-filter-row">
+              <button
+                type="button"
+                className={`gallery-filter-btn ${
+                  galleryFilter === 'all' ? 'is-active' : ''
+                }`}
+                onClick={() => setGalleryFilter('all')}
+              >
+                Todos ({galleryItems.length})
+              </button>
+              <button
+                type="button"
+                className={`gallery-filter-btn ${
+                  galleryFilter === 'image' ? 'is-active' : ''
+                }`}
+                onClick={() => setGalleryFilter('image')}
+              >
+                <ImageIcon size={13} /> Fotos ({galleryPhotoCount})
+              </button>
+              <button
+                type="button"
+                className={`gallery-filter-btn ${
+                  galleryFilter === 'video' ? 'is-active' : ''
+                }`}
+                onClick={() => setGalleryFilter('video')}
+              >
+                <Film size={13} /> Videos ({galleryVideoCount})
+              </button>
+            </div>
+          </div>
+
+          {galleryLoading ? (
+            <div className="empty-state-box">
+              Cargando fotos y videos del álbum...
+            </div>
+          ) : filteredGalleryItems.length === 0 ? (
+            <div className="empty-state-box">
+              Aún no hay fotos ni videos en el álbum. Comparte el enlace{' '}
+              <code>/fotos</code> con tus invitados para empezar a recibir
+              recuerdos.
+            </div>
+          ) : (
+            <div className="gallery-media-grid is-dashboard-grid">
+              {filteredGalleryItems.map((item) => (
+                <article key={item.id} className="gallery-media-card is-admin">
+                  <div
+                    className="gallery-media-frame"
+                    onClick={() => setGalleryLightboxItem(item)}
+                  >
+                    {item.type === 'image' ? (
+                      <img
+                        src={item.url}
+                        alt={item.caption || item.fileName}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <>
+                        <video
+                          src={item.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                        />
+                        <span className="gallery-video-badge">▶ Video</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="gallery-media-footer">
+                    <strong>{item.uploaderName}</strong>
+                    {item.caption && (
+                      <p className="gallery-media-caption">“{item.caption}”</p>
+                    )}
+                    <small>
+                      {formatMediaFileSize(item.sizeBytes)} •{' '}
+                      {new Date(item.createdAt).toLocaleString('es-GT', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        hour12: true,
+                      })}
+                    </small>
+                    <div className="gallery-admin-card-actions">
+                      <button
+                        type="button"
+                        className="btn-small-action"
+                        onClick={() => setGalleryLightboxItem(item)}
+                      >
+                        <Eye size={13} />
+                        <span>Ver</span>
+                      </button>
+                      <a
+                        href={item.url}
+                        download={item.fileName}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-small-action"
+                      >
+                        <Download size={13} />
+                        <span>Bajar</span>
+                      </a>
+                      <button
+                        type="button"
+                        className="btn-icon-danger"
+                        disabled={deletingMediaId === item.id}
+                        onClick={() => void handleDeleteGalleryItem(item)}
+                        title="Eliminar recuerdo"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ============================================================ */}
       {/* ==================== TAB 5: PARÁMETROS Y FIREBASE =========== */}
       {/* ============================================================ */}
       {activeTab === 'settings' && (
@@ -4587,6 +5036,80 @@ export const DashboardPage: React.FC = () => {
                 </span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dashboard Gallery Preview Modal */}
+      {galleryLightboxItem && (
+        <div
+          className="gallery-lightbox-backdrop"
+          onClick={() => setGalleryLightboxItem(null)}
+        >
+          <div
+            className="gallery-lightbox-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="gallery-lightbox-topbar">
+              <div>
+                <strong>{galleryLightboxItem.uploaderName}</strong>
+                <small>{galleryLightboxItem.fileName}</small>
+              </div>
+              <div className="gallery-lightbox-actions">
+                <a
+                  href={galleryLightboxItem.url}
+                  download={galleryLightboxItem.fileName}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-lightbox-action"
+                >
+                  <Download size={16} />
+                  <span>Descargar</span>
+                </a>
+                <button
+                  type="button"
+                  className="btn-lightbox-action is-danger"
+                  disabled={deletingMediaId === galleryLightboxItem.id}
+                  onClick={() => void handleDeleteGalleryItem(galleryLightboxItem)}
+                >
+                  <Trash2 size={16} />
+                  <span>Eliminar</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-lightbox-close"
+                  onClick={() => setGalleryLightboxItem(null)}
+                  aria-label="Cerrar visor"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="gallery-lightbox-stage">
+              {galleryLightboxItem.type === 'image' ? (
+                <img
+                  src={galleryLightboxItem.url}
+                  alt={
+                    galleryLightboxItem.caption || galleryLightboxItem.fileName
+                  }
+                />
+              ) : (
+                <video
+                  key={galleryLightboxItem.id}
+                  src={galleryLightboxItem.url}
+                  controls
+                  playsInline
+                  autoPlay
+                />
+              )}
+            </div>
+
+            {galleryLightboxItem.caption && (
+              <p className="gallery-lightbox-caption">
+                “{galleryLightboxItem.caption}”
+              </p>
+            )}
           </div>
         </div>
       )}

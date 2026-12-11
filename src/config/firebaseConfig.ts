@@ -1,5 +1,6 @@
 import { initializeApp, FirebaseApp, getApps } from 'firebase/app';
 import { getFirestore, Firestore } from 'firebase/firestore';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
 
 export interface FirebaseCredentials {
   apiKey: string;
@@ -139,6 +140,7 @@ export function saveRuntimeFirebaseCredentials(
 
 let firestoreInstance: Firestore | null = null;
 let firebaseAppInstance: FirebaseApp | null = null;
+let storageInstance: FirebaseStorage | null = null;
 
 export function getDb(): Firestore | null {
   if (firestoreInstance) return firestoreInstance;
@@ -169,4 +171,17 @@ export function getDb(): Firestore | null {
 
 export function isFirebaseConnected(): boolean {
   return getDb() !== null;
+}
+
+export function getFirebaseStorage(): FirebaseStorage | null {
+  if (storageInstance) return storageInstance;
+  const db = getDb();
+  if (!db || !firebaseAppInstance) return null;
+
+  try {
+    storageInstance = getStorage(firebaseAppInstance);
+    return storageInstance;
+  } catch {
+    return null;
+  }
 }
