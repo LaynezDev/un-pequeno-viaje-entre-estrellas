@@ -18,6 +18,7 @@ import {
   Church,
   PartyPopper,
   Utensils,
+  Gift,
   RotateCcw,
   Eye,
   Check,
@@ -593,7 +594,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               ) : (
                 <span className="scope-banner-pill is-full">
-                  🕊️ Misa ({eventInfo.massTime}) • Almuerzo ({eventInfo.lunchTime}) • Cumpleaños ({eventInfo.partyTime})
+                  🕊️ Sacramento del Bautismo ({eventInfo.massTime}) • Almuerzo ({eventInfo.lunchTime}) • Cumpleaños ({eventInfo.partyTime})
                 </span>
               )}
             </div>
@@ -616,7 +617,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <article className="event-detail-box stagger-item-2">
                     <div className="event-box-title">
                       <Church size={16} />
-                      <span>Misa de Bautizo</span>
+                      <span>Sacramento del Bautismo</span>
                     </div>
                     <div className="event-time-row">
                       <Clock size={14} />
@@ -700,6 +701,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </a>
               </article>
             </div>
+
+            {eventInfo.giftNoteEnabled && eventInfo.giftNoteText && (
+              <section
+                className="invitation-gift-box stagger-item-3"
+                aria-label={eventInfo.giftNoteTitle}
+              >
+                <div className="invitation-gift-header">
+                  <Gift size={16} />
+                  <h4>{eventInfo.giftNoteTitle}</h4>
+                </div>
+                <p>{eventInfo.giftNoteText}</p>
+              </section>
+            )}
 
             {/* Staggered Section 3: Individual Member RSVP & Plus-Ones (+1/+2/+3) */}
             <form

@@ -168,6 +168,12 @@ export interface GlobalInvitationSettings {
   galleryPublicViewEnabled?: boolean;
   /** Activa o desactiva la subida de nuevas fotos y videos por los invitados */
   galleryUploadsEnabled?: boolean;
+  /** Activa o desactiva el mensaje de sugerencia de regalo en todas las invitaciones */
+  giftNoteEnabled?: boolean;
+  /** Título editable de la tarjeta de regalo */
+  giftNoteTitle?: string;
+  /** Texto editable de la sugerencia de regalo */
+  giftNoteText?: string;
   updatedAt: string;
 }
 
@@ -207,6 +213,9 @@ const DEFAULT_SETTINGS: GlobalInvitationSettings = {
   galleryEnabled: true,
   galleryPublicViewEnabled: true,
   galleryUploadsEnabled: true,
+  giftNoteEnabled: true,
+  giftNoteTitle: invitationConfig.eventDetails.giftNoteTitle,
+  giftNoteText: invitationConfig.eventDetails.giftNote,
   updatedAt: new Date().toISOString(),
 };
 
@@ -309,7 +318,13 @@ export interface ResolvedEventDetails {
   baptismPlace: string;
   baptismAddress: string;
   baptismMapsUrl: string;
+  giftNoteEnabled: boolean;
+  giftNoteTitle: string;
+  giftNoteText: string;
 }
+
+const LEGACY_GIFT_NOTE_DEFAULT =
+  '¡Atención, viajeros! En mi primer año crezco a la velocidad de la luz. Si quieres traerme un regalito, me hará muy feliz ropa de algodón talla 24 meses (2T), juguetes Montessori o un sobrecito en efectivo para llenar mi alcancía de sueños.';
 
 function buildMapsUrl(
   customUrl?: string,
@@ -398,6 +413,14 @@ export function resolveEventDetails(
     baptismPlace: massPlace,
     baptismAddress: massAddress,
     baptismMapsUrl: massMapsUrl,
+    giftNoteEnabled: s?.giftNoteEnabled !== false,
+    giftNoteTitle:
+      s?.giftNoteTitle?.trim() || invitationConfig.eventDetails.giftNoteTitle,
+    giftNoteText:
+      !s?.giftNoteText?.trim() ||
+      s.giftNoteText.trim() === LEGACY_GIFT_NOTE_DEFAULT
+        ? invitationConfig.eventDetails.giftNote
+        : s.giftNoteText.trim(),
   };
 }
 
@@ -500,7 +523,7 @@ export function buildInvitationGreetingMessage(
     return `¡Hola ${targetName}!\nTe saluda Christopher Gabriel, te cuento que mis papis me están organizando la celebración de mi primer añito y bautizo. Me encantaría celebrar contigo. Pídele a tu mami o papi que nos confirme si puede acompañarnos a festejar. (Tenemos un lugarcito reservado para ti y un acompañante)\n¡Será una alegría celebrar contigo! Saludos`;
   }
 
-  return '¡Hola! soy Christopher Gabriel: 🎈 mami y papi están preparando mi cumpleaños y me encantaría que vinieras. Por favor, avísanos si nos puedes acompañar ese día (tenemos reservado tu lugarcito). ¡Qué emoción poder conocernos por fin! Un abrazo.';
+  return '¡Hola! soy Christopher Gabriel: 🎈 mami y papi están preparando mi cumpleaños y me encantaría que vinieras a celebrar conmigo. Por favor, avísanos si nos puedes acompañar ese día (tenemos reservado tu lugarcito). ¡Qué emoción poder conocernos por fin! Un abrazo.';
 }
 
 /**
@@ -1019,7 +1042,7 @@ export async function submitGuestRsvp(
   const scopeLabel =
     scope === 'party_only'
       ? `Cumpleaños (${ev.partyTime})`
-      : `Misa (${ev.massTime}) • Almuerzo (${ev.lunchTime}) • Cumpleaños (${ev.partyTime})`;
+      : `Sacramento del Bautismo (${ev.massTime}) • Almuerzo (${ev.lunchTime}) • Cumpleaños (${ev.partyTime})`;
 
   const summaryParts: string[] = [];
   if (attendingMembers.length > 0) {

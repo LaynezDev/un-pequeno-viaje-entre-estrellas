@@ -27,7 +27,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({ settings }) => {
           <strong>Fecha:</strong> {eventInfo.eventDate}
         </p>
         <p>
-          <strong>Misa de Bautizo:</strong> {eventInfo.massTime} —{' '}
+          <strong>Sacramento del Bautismo:</strong> {eventInfo.massTime} —{' '}
           {eventInfo.massPlace} ({eventInfo.massAddress})
         </p>
         <p>
@@ -38,6 +38,12 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({ settings }) => {
           <strong>Celebración de Cumpleaños:</strong> {eventInfo.partyTime} —{' '}
           {eventInfo.partyPlace} ({eventInfo.partyAddress})
         </p>
+        {eventInfo.giftNoteEnabled && eventInfo.giftNoteText && (
+          <p>
+            <strong>🎁 {eventInfo.giftNoteTitle}:</strong>{' '}
+            {eventInfo.giftNoteText}
+          </p>
+        )}
       </div>
     </div>
   );

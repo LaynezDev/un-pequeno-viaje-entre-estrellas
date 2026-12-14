@@ -39,6 +39,7 @@ import {
   Church,
   Utensils,
   PartyPopper,
+  Gift,
   Camera,
   Eye,
   EyeOff,
@@ -286,6 +287,13 @@ export const DashboardPage: React.FC = () => {
   const [eventMapsUrlInput, setEventMapsUrlInput] = useState(
     invitationConfig.eventDetails.receptionMapsUrl
   );
+  const [giftNoteEnabledInput, setGiftNoteEnabledInput] = useState(true);
+  const [giftNoteTitleInput, setGiftNoteTitleInput] = useState(
+    invitationConfig.eventDetails.giftNoteTitle
+  );
+  const [giftNoteTextInput, setGiftNoteTextInput] = useState(
+    invitationConfig.eventDetails.giftNote
+  );
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [clearTablesToo, setClearTablesToo] = useState(false);
   const [clearingDb, setClearingDb] = useState(false);
@@ -360,6 +368,9 @@ export const DashboardPage: React.FC = () => {
       setEventPlaceInput(resolved.partyPlace);
       setEventAddressInput(resolved.partyAddress);
       setEventMapsUrlInput(resolved.partyMapsUrl);
+      setGiftNoteEnabledInput(resolved.giftNoteEnabled);
+      setGiftNoteTitleInput(resolved.giftNoteTitle);
+      setGiftNoteTextInput(resolved.giftNoteText);
       if (data.settings.adminPhoneDad !== undefined) {
         setAdminPhoneDad(data.settings.adminPhoneDad);
       }
@@ -1026,8 +1037,12 @@ export const DashboardPage: React.FC = () => {
     const isPartyOnly = inv.eventScope === 'party_only';
     const scheduleText = isPartyOnly
       ? `🎂 *Cumpleaños:* ${eventInfo.partyTime}\n📍 *Lugar:* ${eventInfo.partyPlace}\n🗺️ ${eventInfo.partyAddress}`
-      : `⛪ *Misa de Bautizo:* ${eventInfo.massTime} (${eventInfo.massPlace} — ${eventInfo.massAddress})\n🍽️ *Almuerzo de Bautizo:* ${eventInfo.lunchTime} (${eventInfo.lunchPlace} — ${eventInfo.lunchAddress})\n🎂 *Fiesta de Cumpleaños:* ${eventInfo.partyTime} (${eventInfo.partyPlace} — ${eventInfo.partyAddress})`;
-    const text = `${greeting}\n\n📅 *Fecha:* ${eventInfo.eventDate}\n${scheduleText}\n\nConfirma tu asistencia aquí 👉 ${url}`;
+      : `⛪ *Sacramento del Bautismo:* ${eventInfo.massTime} (${eventInfo.massPlace} — ${eventInfo.massAddress})\n🍽️ *Almuerzo de Bautizo:* ${eventInfo.lunchTime} (${eventInfo.lunchPlace} — ${eventInfo.lunchAddress})\n🎂 *Fiesta de Cumpleaños:* ${eventInfo.partyTime} (${eventInfo.partyPlace} — ${eventInfo.partyAddress})`;
+    const giftBlock =
+      eventInfo.giftNoteEnabled && eventInfo.giftNoteText
+        ? `\n\n🎁 *${eventInfo.giftNoteTitle}:* ${eventInfo.giftNoteText}`
+        : '';
+    const text = `${greeting}\n\n📅 *Fecha:* ${eventInfo.eventDate}\n${scheduleText}${giftBlock}\n\nConfirma tu asistencia aquí 👉 ${url}`;
     const phoneToUse = personPhone || inv.phone;
     const cleanPhone = cleanPhoneNumber(phoneToUse);
 
@@ -1069,7 +1084,7 @@ export const DashboardPage: React.FC = () => {
         : 'Bautizo + Cumpleaños';
       const timeLabel = isPartyOnly
         ? eventInfo.partyTime
-        : `Misa ${eventInfo.massTime} / Almuerzo ${eventInfo.lunchTime} / Cumpleaños ${eventInfo.partyTime}`;
+        : `Sacramento del Bautismo ${eventInfo.massTime} / Almuerzo ${eventInfo.lunchTime} / Cumpleaños ${eventInfo.partyTime}`;
       const audienceLabel =
         g.audienceType === 'kids_with_adult'
           ? 'Niño(s) + Adulto'
@@ -1516,6 +1531,12 @@ export const DashboardPage: React.FC = () => {
       baptismPlace: resolvedMassPlace,
       baptismAddress: resolvedMassAddress,
       baptismMapsUrl: massMapsUrlInput.trim(),
+      giftNoteEnabled: giftNoteEnabledInput,
+      giftNoteTitle:
+        giftNoteTitleInput.trim() ||
+        invitationConfig.eventDetails.giftNoteTitle,
+      giftNoteText:
+        giftNoteTextInput.trim() || invitationConfig.eventDetails.giftNote,
     });
     setSettingsSavedMsg(
       'Fecha, horarios, lugares, fecha límite y PIN guardados en la base de datos.'
@@ -1767,7 +1788,7 @@ export const DashboardPage: React.FC = () => {
         <div className="stat-card is-scope-full">
           <span>🕊️ Bautizo y Almuerzo ({eventInfo.massTime} / {eventInfo.lunchTime})</span>
           <strong>{stats.fullScopeAttending}</strong>
-          <small>Confirmados para misa y almuerzo</small>
+          <small>Confirmados para Sacramento del Bautismo y almuerzo</small>
         </div>
         <div className="stat-card is-attending">
           <span>🎂 Fiesta Cumpleaños ({eventInfo.partyTime})</span>
@@ -2032,7 +2053,7 @@ export const DashboardPage: React.FC = () => {
               >
                 <option value="ALL">Todos los eventos</option>
                 <option value="full">
-                  🕊️ Misa ({eventInfo.massTime}) + Almuerzo ({eventInfo.lunchTime}) + Cumple ({eventInfo.partyTime})
+                  🕊️ Sacramento del Bautismo ({eventInfo.massTime}) + Almuerzo ({eventInfo.lunchTime}) + Cumple ({eventInfo.partyTime})
                 </option>
                 <option value="party_only">
                   🎂 Solo Cumpleaños ({eventInfo.partyTime})
@@ -2118,9 +2139,9 @@ export const DashboardPage: React.FC = () => {
                               ) : (
                                 <span
                                   className="scope-tag is-full"
-                                  title={`Misa (${eventInfo.massTime}), Almuerzo (${eventInfo.lunchTime}) y Cumpleaños (${eventInfo.partyTime})`}
+                                  title={`Sacramento del Bautismo (${eventInfo.massTime}), Almuerzo (${eventInfo.lunchTime}) y Cumpleaños (${eventInfo.partyTime})`}
                                 >
-                                  🕊️ Misa {eventInfo.massTime} • Almuerzo {eventInfo.lunchTime} + Cumple
+                                  🕊️ Sacramento {eventInfo.massTime} • Almuerzo {eventInfo.lunchTime} + Cumple
                                 </span>
                               )}
                               <span
@@ -3559,9 +3580,9 @@ export const DashboardPage: React.FC = () => {
                       onChange={() => setInvEventScope('full')}
                     />
                     <div>
-                      <strong>🕊️ Misa y Almuerzo de Bautizo + Fiesta de Cumpleaños</strong>
+                      <strong>🕊️ Sacramento del Bautismo, Almuerzo + Fiesta de Cumpleaños</strong>
                       <p>
-                        Misa a las {eventInfo.massTime}, almuerzo a las {eventInfo.lunchTime} y continúa con el cumpleaños a las {eventInfo.partyTime}.
+                        Sacramento del Bautismo a las {eventInfo.massTime}, almuerzo a las {eventInfo.lunchTime} y continúa con el cumpleaños a las {eventInfo.partyTime}.
                       </p>
                     </div>
                   </label>
@@ -3580,7 +3601,7 @@ export const DashboardPage: React.FC = () => {
                     <div>
                       <strong>🎂 Solo Fiesta de Cumpleaños</strong>
                       <p>
-                        Inicia a las {eventInfo.partyTime}. Oculta la misa ({eventInfo.massTime}) y el almuerzo ({eventInfo.lunchTime}) en la tarjeta del invitado.
+                        Inicia a las {eventInfo.partyTime}. Oculta el Sacramento del Bautismo ({eventInfo.massTime}) y el almuerzo ({eventInfo.lunchTime}) en la tarjeta del invitado.
                       </p>
                     </div>
                   </label>
@@ -4466,14 +4487,14 @@ export const DashboardPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Sección 1: Misa de Bautizo */}
+              {/* Sección 1: Sacramento del Bautismo */}
               <div className="settings-subsection-box">
                 <h3>
-                  <Church size={16} /> Misa de Bautizo (Hora y Lugar editables)
+                  <Church size={16} /> Sacramento del Bautismo (Hora y Lugar editables)
                 </h3>
                 <div className="form-row-2">
                   <div className="form-group">
-                    <label>Hora de la misa</label>
+                    <label>Hora del Sacramento del Bautismo</label>
                     <input
                       type="text"
                       placeholder="Ej. 10:30 AM"
@@ -4483,7 +4504,7 @@ export const DashboardPage: React.FC = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label>Lugar / Parroquia de la misa</label>
+                    <label>Lugar / Parroquia del Sacramento del Bautismo</label>
                     <input
                       type="text"
                       placeholder="Ej. Parroquia Nuestra Señora..."
@@ -4494,7 +4515,7 @@ export const DashboardPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="form-group">
-                  <label>Dirección de la misa</label>
+                  <label>Dirección del Sacramento del Bautismo</label>
                   <input
                     type="text"
                     placeholder="Dirección exacta de la iglesia"
@@ -4504,7 +4525,7 @@ export const DashboardPage: React.FC = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label>Enlace de Google Maps de la misa (opcional)</label>
+                  <label>Enlace de Google Maps del Sacramento del Bautismo (opcional)</label>
                   <input
                     type="url"
                     placeholder="https://maps.google.com/?q=..."
@@ -4628,6 +4649,59 @@ export const DashboardPage: React.FC = () => {
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Sección 4: Sugerencia de regalo (Habilitar / Deshabilitar en tiempo real) */}
+              <div className="settings-subsection-box">
+                <h3>
+                  <Gift size={16} /> Sugerencia de regalo (mostrar u ocultar en invitaciones)
+                </h3>
+                <label className="settings-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={giftNoteEnabledInput}
+                    onChange={(e) => {
+                      const nextChecked = e.target.checked;
+                      setGiftNoteEnabledInput(nextChecked);
+                      void updateGlobalSettings({
+                        giftNoteEnabled: nextChecked,
+                      }).then(() => {
+                        setSettingsSavedMsg(
+                          nextChecked
+                            ? 'Sugerencia de regalo HABILITADA en todas las invitaciones.'
+                            : 'Sugerencia de regalo DESHABILITADA en las invitaciones.'
+                        );
+                        setTimeout(() => setSettingsSavedMsg(''), 3200);
+                      });
+                    }}
+                  />
+                  <span>
+                    Habilitar mensaje de sugerencia de regalo en todas las invitaciones (web, WhatsApp y calendario)
+                  </span>
+                </label>
+
+                <div className="form-group">
+                  <label>Título de la sección</label>
+                  <input
+                    type="text"
+                    value={giftNoteTitleInput}
+                    onChange={(e) => setGiftNoteTitleInput(e.target.value)}
+                    placeholder={invitationConfig.eventDetails.giftNoteTitle}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>Texto de la sugerencia de regalo</label>
+                  <textarea
+                    rows={3}
+                    value={giftNoteTextInput}
+                    onChange={(e) => setGiftNoteTextInput(e.target.value)}
+                    placeholder={invitationConfig.eventDetails.giftNote}
+                  />
+                  <small>
+                    Si modificas este texto, presiona el botón inferior para guardarlo en Firebase. El check de activar/desactivar se guarda al instante.
+                  </small>
+                </div>
               </div>
 
               {settingsSavedMsg && (

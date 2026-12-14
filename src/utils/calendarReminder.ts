@@ -272,7 +272,7 @@ export function buildCalendarEventPayload(params: {
 
   if (!isPartyOnly) {
     lines.push(
-      `⛪ Misa de Bautizo — ${eventInfo.massTime}`,
+      `⛪ Sacramento del Bautismo — ${eventInfo.massTime}`,
       `${eventInfo.massPlace} (${eventInfo.massAddress})`
     );
     if (eventInfo.massMapsUrl) {
@@ -295,6 +295,10 @@ export function buildCalendarEventPayload(params: {
   );
   if (eventInfo.partyMapsUrl) {
     lines.push(`Mapa: ${eventInfo.partyMapsUrl}`);
+  }
+
+  if (eventInfo.giftNoteEnabled && eventInfo.giftNoteText) {
+    lines.push('', `🎁 ${eventInfo.giftNoteTitle}:`, eventInfo.giftNoteText);
   }
 
   if (invitationUrl?.trim()) {

@@ -4570,3 +4570,50 @@ body,
     width: 100%;
   }
 }
+
+/* ==================== GIFT SUGGESTION NOTE ==================== */
+.invitation-gift-box {
+  background: linear-gradient(180deg, #fffdf7 0%, #faf0d7 100%);
+  border: 1.5px solid #dec183;
+  border-radius: 16px;
+  padding: 13px 16px;
+  margin-bottom: 12px;
+  text-align: left;
+  box-shadow: 0 5px 15px rgba(154, 107, 25, 0.09);
+}
+
+.invitation-gift-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #8c5f14;
+  margin-bottom: 5px;
+}
+
+.invitation-gift-header h4 {
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--ink-night);
+}
+
+.invitation-gift-box p {
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.form-group textarea {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #cbb58e;
+  background: #fffdf9;
+  color: var(--ink-night);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.45;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}

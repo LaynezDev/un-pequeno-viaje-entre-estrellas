@@ -50,6 +50,8 @@ export interface InvitationConfig {
     receptionMapsUrl: string;
     rsvpPhone: string;
     rsvpMessage: string;
+    giftNoteTitle: string;
+    giftNote: string;
   };
   universeCamera: {
     initialPosition: [number, number, number];
@@ -111,6 +113,9 @@ export const invitationConfig: InvitationConfig = {
     rsvpPhone: '5215512345678',
     rsvpMessage:
       '¡Hola! Con mucha alegría confirmo mi asistencia a la celebración de Christopher Gabriel 🌟',
+    giftNoteTitle: 'Un detallito para mi viaje',
+    giftNote:
+      '¡Atención, viajeros! En mi primer año crezco a la velocidad de la luz. Aquí les dejo unas pistas para mi regalito: ropa de algodón talla 24 meses (2T), juguetes Montessori o un sobrecito en efectivo para llenar mi alcancía de sueños.',
   },
   universeCamera: {
     initialPosition: [0, 1.6, 21],
