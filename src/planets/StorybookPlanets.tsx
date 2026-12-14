@@ -1,8 +1,9 @@
-import React, { useRef, useMemo } from 'react';
+import React, { useRef, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PlanetConfig } from '../config/invitationConfig';
 import { createPaperMaterialProps } from '../materials/paperMaterials';
+import { createRoseDomeCutoutTexture } from '../characters/principitoCanvasTextures';
 
 interface PlanetProps {
   config: PlanetConfig;
@@ -104,6 +105,17 @@ export const StorybookPlanet: React.FC<PlanetProps> = ({
   const faithDoveRef = useRef<THREE.Group>(null);
   const celebrationStarRef = useRef<THREE.Mesh>(null);
   const celebrationLanternsRef = useRef<THREE.Group>(null);
+
+  const roseCutout = useMemo(() => {
+    if (config.id !== 'pequeno-planeta') return null;
+    return createRoseDomeCutoutTexture();
+  }, [config.id]);
+
+  useEffect(() => {
+    return () => {
+      roseCutout?.dispose();
+    };
+  }, [roseCutout]);
 
   const primaryMat = useMemo(
     () =>
@@ -384,45 +396,32 @@ export const StorybookPlanet: React.FC<PlanetProps> = ({
             </group>
           </group>
 
-          <group position={[-0.54, 0.77, 0.36]} rotation={[0.18, 0.1, 0.4]}>
-            <mesh position={[0, 0.14, 0]}>
-              <cylinderGeometry args={[0.016, 0.018, 0.28, 8]} />
-              <meshStandardMaterial {...leafGreenMat} />
-            </mesh>
-            <mesh
-              position={[-0.04, 0.12, 0]}
-              rotation={[0, 0, 0.8]}
-              scale={[1, 0.4, 0.3]}
-            >
-              <sphereGeometry args={[0.055, 8, 8]} />
-              <meshStandardMaterial {...leafGreenMat} />
-            </mesh>
-            <mesh
-              position={[0.04, 0.16, 0]}
-              rotation={[0, 0, -0.8]}
-              scale={[1, 0.4, 0.3]}
-            >
-              <sphereGeometry args={[0.055, 8, 8]} />
-              <meshStandardMaterial {...leafGreenMat} />
-            </mesh>
-            <mesh position={[0, 0.29, 0]} castShadow>
-              <dodecahedronGeometry args={[0.078, 1]} />
-              <meshStandardMaterial {...roseRedMat} />
-            </mesh>
-            <mesh ref={roseGlowRef} position={[0, 0.29, 0]}>
-              <sphereGeometry args={[0.11, 12, 12]} />
-              <meshBasicMaterial color="#ffccd5" transparent opacity={0.25} />
-            </mesh>
-            <mesh position={[0, 0.17, 0]}>
-              <capsuleGeometry args={[0.115, 0.16, 12, 16]} />
-              <meshStandardMaterial
-                color="#fff8e8"
-                transparent
-                opacity={0.22}
-                roughness={0.3}
-              />
-            </mesh>
-          </group>
+          {roseCutout && (
+            <group position={[-0.56, 0.74, 0.38]} rotation={[0.14, 0.16, 0.34]}>
+              <mesh ref={roseGlowRef} position={[0, 0.34, -0.04]}>
+                <circleGeometry args={[0.16, 18]} />
+                <meshBasicMaterial
+                  color="#ffd4db"
+                  transparent
+                  opacity={0.22}
+                  depthWrite={false}
+                />
+              </mesh>
+              <mesh position={[0, 0.28, 0]}>
+                <planeGeometry args={[0.6 * roseCutout.aspect, 0.6]} />
+                <meshStandardMaterial
+                  map={roseCutout.texture}
+                  emissiveMap={roseCutout.texture}
+                  emissive="#ffffff"
+                  emissiveIntensity={0.48}
+                  transparent
+                  alphaTest={0.02}
+                  roughness={0.75}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            </group>
+          )}
 
           {[
             [-0.22, 0.96, 0.25],

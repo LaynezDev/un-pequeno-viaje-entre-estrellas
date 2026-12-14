@@ -280,12 +280,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const sceneLabel =
     stage === 'universe'
-      ? 'Escena 01 • El Universo'
-      : stage === 'planet-1'
-        ? 'Escena 02 • El Pequeño Planeta'
-        : stage === 'planet-5'
-          ? 'Escena 05 • El Destino'
-          : `Escena 04 • ${activePlanet.name}`;
+      ? 'Inicio • El Universo'
+      : `Escena ${String(activePlanet.order).padStart(2, '0')} • ${activePlanet.name}`;
 
   const flightMessage =
     stage === 'universe'
